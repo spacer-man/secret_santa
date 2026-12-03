@@ -220,15 +220,17 @@ function pencilPass(raw: Pt[], pen: Pen, offset: number, alpha: number): string 
     right.push(`${r1(cx - nx * hr)} ${r1(cy - ny * hr)}`);
     radius.push((hl + hr) / 2);
   }
-  // Pressure of a piece: light pieces fade, the lightest are gaps
+  // Pressure of a piece: light pieces fade, the lightest are gaps.
+  // Pieces are grouped into 4 opacity buckets so each pass emits at most 4 <path> elements.
   const pressAt = (i0: number): number =>
     0.7 * noise1(i0 * SPARSE * 0.085 + seed * 2.7) + 0.3 * noise1(i0 * SPARSE * 0.45 + seed * 6.1);
   const drawn = (i0: number): boolean => i0 >= 0 && i0 < n - 1 && pressAt(i0) >= -0.5;
-  let out = '';
+  const buckets = ['', '', '', ''];
   for (let i0 = 0; i0 < n - 1; i0 += PIECE) {
     if (!drawn(i0)) continue;
     const i1 = Math.min(n - 1, i0 + PIECE);
-    const opacity = alpha * Math.max(0.16, Math.min(1, 0.62 + 0.75 * pressAt(i0)));
+    const tone = Math.max(0.16, Math.min(1, 0.62 + 0.75 * pressAt(i0)));
+    const b = Math.min(3, Math.floor(tone * 4));
     const l = left.slice(i0, i1 + 1);
     const r = right.slice(i0, i1 + 1).reverse();
     // Where the pencil came down or lifted the end is round (a lead has no corners);
@@ -236,9 +238,13 @@ function pencilPass(raw: Pt[], pen: Pen, offset: number, alpha: number): string 
     const arc = (i: number): string => `A${r1(radius[i])} ${r1(radius[i])} 0 0 0 `;
     const end = drawn(i0 + PIECE) ? 'L' : arc(i1);
     const start = drawn(i0 - PIECE) ? '' : arc(i0) + l[0];
-    out +=
-      `<path class="hm-fill hm-pencil" opacity="${opacity.toFixed(2)}" ` +
-      `d="M${l.join('L')}${end}${r.join('L')}${start}Z"/>`;
+    buckets[b] += `M${l.join('L')}${end}${r.join('L')}${start}Z`;
+  }
+  const bucketTones = [0.24, 0.48, 0.74, 1.0];
+  let out = '';
+  for (let b = 0; b < 4; b++) {
+    if (!buckets[b]) continue;
+    out += `<path class="hm-fill hm-pencil" opacity="${(alpha * bucketTones[b]).toFixed(2)}" d="${buckets[b]}"/>`;
   }
   return out;
 }
@@ -360,6 +366,8 @@ interface Hatch {
   wobble?: number;
   /** The hatched area is this much bigger than the element on every side, px */
   grow?: number;
+  /** Emit per-piece `.hm-seq` paths for stroke-by-stroke redraw animation (buttons on layer 0 only) */
+  seq?: boolean;
 }
 
 /**
@@ -483,6 +491,31 @@ function hatch(w0: number, h0: number, round: boolean, o: Hatch): string {
       const turn = `C${p([a1[0] + ux, a1[1] + uy])} ${p([next[0] + ux, next[1] + uy])} ${p(next)}`;
       ds.forEach((_, copy) => (ds[copy] += turn));
     }
+    if (!o.seq) {
+      if (!last) return;
+      const bAvg = Math.max(1, o.lw - 1.4);
+      let capD = '';
+      const addCap = (at: Pt, toward: Pt, sweep: number): void => {
+        const len = Math.hypot(toward[0] - at[0], toward[1] - at[1]) || 1;
+        const [ex, ey] = [
+          (-(toward[1] - at[1]) / len) * (bAvg / 2),
+          ((toward[0] - at[0]) / len) * (bAvg / 2),
+        ];
+        capD +=
+          `M${p([at[0] + ex, at[1] + ey])}A${r1(bAvg / 2)} ${r1(bAvg / 2)} 0 0 ${sweep} ` +
+          `${p([at[0] - ex, at[1] - ey])}Z`;
+      };
+      addCap(ends(0)[0], strokes[0][1], 1);
+      addCap(a1, [2 * a1[0] - bend[0], 2 * a1[1] - bend[1]], 0);
+      out =
+        `<g opacity="${(o.alpha * 0.9).toFixed(2)}">` +
+        `<path class="hm-stroke" opacity="0.20" stroke-width="${r1(o.lw + 0.4)}" d="${ds[0]}"/>` +
+        `<path class="hm-stroke" opacity="0.42" stroke-width="${r1(o.lw - 0.5)}" d="${ds[1]}"/>` +
+        `<path class="hm-stroke" opacity="1" stroke-width="${r1(bAvg)}" d="${ds[2]}"/>` +
+        `<path class="hm-fill" d="${capD}"/>` +
+        `</g>`;
+      return;
+    }
     if ((i + 1) % HATCH_PIECE && !last) return;
     const piece = Math.floor(i / HATCH_PIECE);
     // The pressure changes from piece to piece only slightly and never for long:
@@ -544,6 +577,7 @@ function draw(
   h: number,
   seed: number,
   press = false,
+  seqAnim = false,
 ): string {
   const bold = press ? 1.4 : 1;
   switch (kind) {
@@ -560,7 +594,15 @@ function draw(
       const angle = -42 + (hash(seed * 1.7) - 0.5) * 6;
       return (
         path(inkRect(w, h, 1.2, seed, grow), 'hm-fill', ` opacity="${press ? 0.6 : 0.42}"`) +
-        hatch(w, h, false, { angle, gap: 5.2, lw: 6 * bold, alpha: 0.85, seed, grow }) +
+        hatch(w, h, false, {
+          angle,
+          gap: 5.2,
+          lw: 6 * bold,
+          alpha: 0.85,
+          seed,
+          grow,
+          seq: seqAnim,
+        }) +
         hatch(w, h, false, {
           angle: angle + 1.5,
           gap: 12,
@@ -568,13 +610,16 @@ function draw(
           alpha: 0.38,
           seed: seed + 50,
           grow,
+          seq: seqAnim,
         }) +
         `<g class="hm-dark">${frame(w, h, -grow, 4, { w: 1.6 * bold, seed: seed + 9, taper: 0.5 })}</g>`
       );
     }
     case 'card':
       return (
-        (press ? hatch(w, h, false, { angle: -42, gap: 9, lw: 5, alpha: 0.14, seed }) : '') +
+        (press
+          ? hatch(w, h, false, { angle: -42, gap: 9, lw: 5, alpha: 0.14, seed, seq: seqAnim })
+          : '') +
         frame(w, h, 0, 5, { w: 1.9 * bold, seed, taper: 0.55 }) +
         faint(frame(w, h, 4, 3, { w: 1.1 * bold, seed: seed + 40, taper: 0.7 }), 0.45) +
         // The chosen option is circled, as one circles an answer with a pencil
@@ -1051,32 +1096,80 @@ function toothField(size: number): Float32Array {
     Float32Array.from({ length: cells * cells }, (_, i) => hash(i * 0.917 + k * 53.3)),
   );
   const ease = (t: number): number => t * t * (3 - 2 * t);
+  // Precompute 1D coordinate indices and weights per layer (saves ~3x work in the 2D loop)
+  const xTables = layers.map(([cells]) => {
+    const idx0 = new Uint16Array(size);
+    const idx1 = new Uint16Array(size);
+    const tArr = new Float32Array(size);
+    for (let x = 0; x < size; x++) {
+      const fx = (x / size) * cells;
+      const x0 = Math.floor(fx);
+      idx0[x] = x0;
+      idx1[x] = (x0 + 1) % cells;
+      tArr[x] = ease(fx - x0);
+    }
+    return { idx0, idx1, tArr };
+  });
   const field = new Float32Array(size * size);
   for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      let n = 0;
-      for (let k = 0; k < layers.length; k++) {
-        const [cells, weight] = layers[k];
-        const fx = (x / size) * cells;
-        const fy = (y / size) * cells;
-        const x0 = Math.floor(fx);
-        const y0 = Math.floor(fy);
-        const x1 = (x0 + 1) % cells;
-        const y1 = (y0 + 1) % cells;
-        const tx = ease(fx - x0);
-        const ty = ease(fy - y0);
-        const g = lattices[k];
-        const top = g[y0 * cells + x0] * (1 - tx) + g[y0 * cells + x1] * tx;
-        const bottom = g[y1 * cells + x0] * (1 - tx) + g[y1 * cells + x1] * tx;
-        n += weight * (top * (1 - ty) + bottom * ty);
+    const row = y * size;
+    for (let k = 0; k < layers.length; k++) {
+      const [cells, weight] = layers[k];
+      const fy = (y / size) * cells;
+      const y0 = Math.floor(fy);
+      const y1 = (y0 + 1) % cells;
+      const ty = ease(fy - y0);
+      const oneMinusTy = 1 - ty;
+      const g = lattices[k];
+      const r0 = y0 * cells;
+      const r1off = y1 * cells;
+      const { idx0, idx1, tArr } = xTables[k];
+      for (let x = 0; x < size; x++) {
+        const tx = tArr[x];
+        const x0 = idx0[x];
+        const x1 = idx1[x];
+        const top = g[r0 + x0] * (1 - tx) + g[r0 + x1] * tx;
+        const bottom = g[r1off + x0] * (1 - tx) + g[r1off + x1] * tx;
+        field[row + x] += weight * (top * oneMinusTy + bottom * ty);
       }
-      const i = y * size + x;
-      n = n * 0.82 + hash(i * 1.37) * 0.18;
+    }
+    for (let x = 0; x < size; x++) {
+      const i = row + x;
+      const n = field[i] * 0.82 + hash(i * 1.37) * 0.18;
       // A soft edge between the pits (low noise) and the bumps
       field[i] = ease(Math.min(1, Math.max(0, (n - 0.36) / 0.22)));
     }
   }
   return field;
+}
+
+/**
+ * Fine seamless paper-grain tile placed in `--paper-grain` (replaces the expensive
+ * SVG `<feTurbulence>` filter on `.page`, `.tabs` and `.sheet`).
+ */
+function paperGrain(size = 128): void {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const image = ctx.createImageData(size, size);
+  const d = image.data;
+  for (let i = 0; i < size * size; i++) {
+    const v = hash(i * 2.13 + 7.7);
+    const j = i * 4;
+    d[j] = 115;
+    d[j + 1] = 107;
+    d[j + 2] = 92;
+    d[j + 3] = Math.round(v * 30);
+  }
+  ctx.putImageData(image, 0, 0);
+  canvas.toBlob((blob) => {
+    if (!blob) return;
+    document.documentElement.style.setProperty(
+      '--paper-grain',
+      `url(${URL.createObjectURL(blob)})`,
+    );
+  });
 }
 
 /**
@@ -1108,15 +1201,15 @@ export class Handmade {
   private readonly drawings = new Map<HTMLElement, Drawing>();
   // Redraw on the next frame: changing the drawing inside the callback makes the observer loop
   private readonly resizes = new ResizeObserver((entries) =>
-    requestAnimationFrame(() => entries.forEach((e) => this.redraw(e.target as HTMLElement))),
+    requestAnimationFrame(() => this.redrawBatch(entries.map((e) => e.target as HTMLElement))),
   );
   private counter = 0;
   private queued = false;
 
   start(): void {
     // Texture of pencil on paper: masks made once from one noise field and tiled (much
-    // cheaper than an SVG filter per drawing). A point per screen pixel, at most 3 per CSS pixel.
-    const dense = Math.min(3, Math.max(1, Math.round(window.devicePixelRatio || 1)));
+    // cheaper than an SVG filter per drawing). At most 2x DPR (320px) is crisp and saves GPU RAM.
+    const dense = Math.min(2, Math.max(1, Math.round(window.devicePixelRatio || 1)));
     const tooth = toothField(160 * dense);
     // Rough for lines, light for hatching (the text on a button must stay readable)
     toothMask('--hm-grain', tooth, 0.3);
@@ -1125,11 +1218,20 @@ export class Handmade {
     // beard as dirt, so there the tooth is shallower
     toothMask('--m-grain', tooth, 0.56);
     toothMask('--m-grain-dark', tooth, 0.76);
+    paperGrain();
     this.listen();
-    // Changes inside drawings (our own redraws, the boiling mascot, the scene) can't move
-    // anything we draw around: only the rest of the page is a reason to look again
+    // Changes inside drawings or ticking countdown digits never move drawn shapes around:
+    // ignore SVG mutations and characterData outside titles (ResizeObserver handles box changes)
     new MutationObserver((records) => {
-      if (records.some((r) => !(r.target instanceof SVGElement))) this.schedule();
+      const relevant = records.some((r) => {
+        if (r.target instanceof SVGElement) return false;
+        if (r.type === 'characterData') {
+          const el = r.target.parentElement;
+          return !!el && !!el.closest('.card > h2, .label, .page-title');
+        }
+        return true;
+      });
+      if (relevant) this.schedule();
     }).observe(document.body, {
       childList: true,
       subtree: true,
@@ -1138,7 +1240,7 @@ export class Handmade {
       attributes: true,
       attributeFilter: ['class'],
     });
-    document.fonts?.ready.then(() => this.drawings.forEach((_, el) => this.redraw(el, true)));
+    document.fonts?.ready.then(() => this.redrawBatch(Array.from(this.drawings.keys()), true));
     this.schedule();
   }
 
@@ -1162,24 +1264,28 @@ export class Handmade {
       el.classList.remove('hm-host', 'hm-bare', 'hm-btn');
       this.drawings.delete(el);
     });
-    document.querySelectorAll<HTMLElement>(SELECTOR).forEach((el) => {
-      if (this.drawings.has(el)) {
-        // The text, the size or the state (selected, done…) may have changed
-        this.redraw(el);
-        return;
-      }
+    const matched = Array.from(document.querySelectorAll<HTMLElement>(SELECTOR));
+    // Phase 1 (read): inspect computed position on new non-field hosts before any DOM writes
+    const fresh: { el: HTMLElement; kind: Kind; makeRel: boolean }[] = [];
+    for (let i = 0; i < matched.length; i++) {
+      const el = matched[i];
+      if (this.drawings.has(el)) continue;
       const kind = kindOf(el)!;
+      const makeRel = kind !== 'field' && getComputedStyle(el).position === 'static';
+      fresh.push({ el, kind, makeRel });
+    }
+    // Phase 2 (write): attach SVG shells and host classes in one pass
+    for (let i = 0; i < fresh.length; i++) {
+      const { el, kind, makeRel } = fresh[i];
       const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
       svg.setAttribute('class', `hm hm-${kind}`);
       svg.setAttribute('aria-hidden', 'true');
       if (kind === 'field') {
-        // Laid over the field, as its next sibling
         el.after(svg);
       } else {
         el.classList.add('hm-host');
         if (BARE.includes(kind)) el.classList.add('hm-bare');
-        // The drawing is placed against its element (absolute/fixed elements already are a frame)
-        if (getComputedStyle(el).position === 'static') el.style.position = 'relative';
+        if (makeRel) el.style.position = 'relative';
         if (kind === 'picture') el.append(svg);
         else el.prepend(svg);
       }
@@ -1198,24 +1304,49 @@ export class Handmade {
       });
       if (el.matches(BUTTONS)) el.classList.add('hm-btn');
       this.resizes.observe(el);
-      this.redraw(el);
-    });
+    }
+    // Phase 3 (batch read + batch write): measure all boxes once, then update SVG markup
+    this.redrawBatch(matched);
+  }
+
+  private redrawBatch(els: HTMLElement[], force = false): void {
+    const boxes: { el: HTMLElement; w: number; h: number; left: number; top: number }[] = [];
+    for (let i = 0; i < els.length; i++) {
+      const el = els[i];
+      const d = this.drawings.get(el);
+      if (!d) continue;
+      const w = el.offsetWidth;
+      const h = el.offsetHeight;
+      if (!w || !h) continue;
+      const left = d.kind === 'field' ? el.offsetLeft - PAD : 0;
+      const top = d.kind === 'field' ? el.offsetTop - PAD : 0;
+      boxes.push({ el, w, h, left, top });
+    }
+    for (let i = 0; i < boxes.length; i++) {
+      const b = boxes[i];
+      this.redraw(b.el, force, 0, b);
+    }
   }
 
   /**
    * @param animate ms: the new drawing is made stroke by stroke over this time,
    * the old one fades away under it (0: just replace)
    */
-  private redraw(el: HTMLElement, force = false, animate = 0): void {
+  private redraw(
+    el: HTMLElement,
+    force = false,
+    animate = 0,
+    box?: { w: number; h: number; left: number; top: number },
+  ): void {
     const d = this.drawings.get(el);
     if (!d) return;
-    const w = el.offsetWidth;
-    const h = el.offsetHeight;
+    const w = box ? box.w : el.offsetWidth;
+    const h = box ? box.h : el.offsetHeight;
     if (!w || !h) return;
     if (d.kind === 'field') {
       // Follows the field: it is not inside it
-      d.svg.style.left = `${el.offsetLeft - PAD}px`;
-      d.svg.style.top = `${el.offsetTop - PAD}px`;
+      d.svg.style.left = `${box ? box.left : el.offsetLeft - PAD}px`;
+      d.svg.style.top = `${box ? box.top : el.offsetTop - PAD}px`;
     }
     const textKey = d.kind === 'title' ? (el.textContent ?? '') : '';
     const state = STATES.filter((c) => el.classList.contains(c)).join('.');
@@ -1270,6 +1401,7 @@ export class Handmade {
     press: boolean,
   ): Rendered {
     const variants = d.boils && !press ? BOIL_VARIANTS : 1;
+    const isBtn = el.classList.contains('hm-btn');
     const seed = d.seed + nonce * 7.7;
     const key = `${d.size}|${seed}|${press ? 1 : 0}|${variants}`;
     const cache = (d.cache ??= new Map());
@@ -1281,7 +1413,7 @@ export class Handmade {
       hit = { markups: [], pieces: 1 };
       for (let v = 0; v < variants; v++) {
         seq = 0;
-        hit.markups.push(draw(d.kind, el, w, h, seed + v * 101, press));
+        hit.markups.push(draw(d.kind, el, w, h, seed + v * 101, press, isBtn && v === 0));
         hit.pieces = Math.max(hit.pieces, seq);
       }
     }

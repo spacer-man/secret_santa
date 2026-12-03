@@ -32,51 +32,87 @@ interface Bird {
   n: number;
 }
 
+interface BirdGeos {
+  red: THREE.BufferGeometry;
+  back: THREE.BufferGeometry;
+  black: THREE.BufferGeometry;
+  beak: THREE.BufferGeometry;
+  eyes: THREE.BufferGeometry;
+  wing: THREE.BufferGeometry;
+  hull: THREE.BufferGeometry;
+}
+let birdGeos: BirdGeos | undefined;
+
+function getBirdGeos(): BirdGeos {
+  if (birdGeos) return birdGeos;
+  const breast = new THREE.SphereGeometry(0.1, 12, 8);
+  breast.scale(0.92, 0.9, 1.12);
+  breast.translate(0, 0.105, 0);
+  const cheek = new THREE.SphereGeometry(0.056, 10, 8);
+  cheek.translate(0, 0.182, 0.075);
+  const red = mergeGeometries([breast, cheek])!;
+  breast.dispose();
+  cheek.dispose();
+
+  const back = new THREE.SphereGeometry(0.1, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55);
+  back.scale(0.95, 0.95, 1.16);
+  back.rotateX(-0.75);
+  back.translate(0, 0.108, -0.012);
+
+  const head = new THREE.SphereGeometry(0.062, 10, 8);
+  head.translate(0, 0.2, 0.062);
+  const tail = new THREE.BoxGeometry(0.05, 0.014, 0.13);
+  tail.rotateX(0.35);
+  tail.translate(0, 0.105, -0.16);
+  const black = mergeGeometries([head, tail])!;
+  const hull = mergeGeometries([red, head])!;
+  head.dispose();
+  tail.dispose();
+
+  const beak = new THREE.ConeGeometry(0.02, 0.05, 6);
+  beak.rotateX(Math.PI / 2);
+  beak.translate(0, 0.2, 0.135);
+
+  const eyeL = new THREE.SphereGeometry(0.01, 6, 4);
+  eyeL.translate(-0.04, 0.212, 0.108);
+  const eyeR = new THREE.SphereGeometry(0.01, 6, 4);
+  eyeR.translate(0.04, 0.212, 0.108);
+  const eyes = mergeGeometries([eyeL, eyeR])!;
+  eyeL.dispose();
+  eyeR.dispose();
+
+  const wing = new THREE.BoxGeometry(0.11, 0.012, 0.13);
+  wing.translate(0.055, 0, -0.02);
+
+  birdGeos = { red, back, black, beak, eyes, wing, hull };
+  return birdGeos;
+}
+
 function buildBird(toon: Toon): { root: THREE.Group; body: THREE.Group; wings: THREE.Mesh[] } {
   const root = new THREE.Group();
   const body = new THREE.Group();
   root.add(body);
+  const g = getBirdGeos();
   const red = toon(0xe8452c);
   const grey = toon(0x7684a0);
   const black = toon(0x17171f);
+  const white = new THREE.MeshBasicMaterial({ color: 0xffffff });
 
-  // Faces +Z, stands on y = 0
-  const breast = withOutline(new THREE.Mesh(new THREE.SphereGeometry(0.1, 12, 8), red), 0.002);
-  breast.scale.set(0.92, 0.9, 1.12);
-  breast.position.y = 0.105;
-  const back = new THREE.Mesh(
-    new THREE.SphereGeometry(0.1, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55),
-    grey,
+  // Faces +Z, stands on y = 0 (static body parts merged per material)
+  body.add(
+    new THREE.Mesh(g.red, red),
+    new THREE.Mesh(g.back, grey),
+    new THREE.Mesh(g.black, black),
+    new THREE.Mesh(g.beak, toon(0x3a3a46)),
+    new THREE.Mesh(g.eyes, white),
   );
-  back.scale.set(0.95, 0.95, 1.16);
-  back.position.set(0, 0.108, -0.012);
-  back.rotation.x = -0.75;
-  const head = withOutline(new THREE.Mesh(new THREE.SphereGeometry(0.062, 10, 8), black), 0.002);
-  head.position.set(0, 0.2, 0.062);
-  const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.056, 10, 8), red);
-  cheek.position.set(0, 0.182, 0.075);
-  const beak = new THREE.Mesh(new THREE.ConeGeometry(0.02, 0.05, 6), toon(0x3a3a46));
-  beak.rotation.x = Math.PI / 2;
-  beak.position.set(0, 0.2, 0.135);
-  const tail = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.014, 0.13), black);
-  tail.position.set(0, 0.105, -0.16);
-  tail.rotation.x = 0.35;
-  body.add(breast, back, head, cheek, beak, tail);
-  for (const sx of [-1, 1]) {
-    const eye = new THREE.Mesh(
-      new THREE.SphereGeometry(0.01, 6, 4),
-      new THREE.MeshBasicMaterial({ color: 0xffffff }),
-    );
-    eye.position.set(sx * 0.04, 0.212, 0.108);
-    body.add(eye);
-  }
+  const outlineHolder = withOutline(new THREE.Mesh(g.hull, black), 0.002);
+  if (outlineHolder.children[0]) body.add(outlineHolder.children[0]);
 
   // Wings: pivots at the shoulders, folded along the body
   const wings: THREE.Mesh[] = [];
-  const wingGeo = new THREE.BoxGeometry(0.11, 0.012, 0.13);
-  wingGeo.translate(0.055, 0, -0.02);
   for (const sx of [-1, 1]) {
-    const wing = new THREE.Mesh(wingGeo, black);
+    const wing = new THREE.Mesh(g.wing, black);
     wing.position.set(sx * 0.07, 0.14, -0.01);
     wing.scale.x = sx;
     body.add(wing);
@@ -361,6 +397,8 @@ export function buildFootprints(path: THREE.Vector3[], step = 0.4): THREE.Instan
     );
     mesh.setMatrixAt(i, m);
   }
+  mesh.matrixAutoUpdate = false;
+  mesh.updateMatrix();
   return mesh;
 }
 

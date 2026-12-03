@@ -46,6 +46,7 @@ export type ModelName =
 export class Models {
   private readonly loader = new GLTFLoader();
   private readonly cache = new Map<ModelName, Promise<THREE.Group>>();
+  private readonly textures = new Map<string, THREE.Texture>();
   private readonly materials = new Map<string, THREE.MeshToonMaterial>();
 
   constructor(private readonly gradient: THREE.Texture) {}
@@ -93,15 +94,26 @@ export class Models {
 
   /** One toon material per original material (they all share the colour palette texture) */
   private toon(source: THREE.MeshStandardMaterial): THREE.MeshToonMaterial {
-    const key = `${source.name}|${source.map?.uuid ?? ''}|${source.color?.getHexString()}`;
+    let map = source.map;
+    let texKey = '';
+    if (map) {
+      const img = map.image as { currentSrc?: string; src?: string } | undefined;
+      texKey = img?.currentSrc || img?.src || map.name || map.uuid;
+      const shared = this.textures.get(texKey);
+      if (shared) {
+        if (shared !== map) map.dispose();
+        map = shared;
+      } else {
+        map.colorSpace = THREE.SRGBColorSpace;
+        map.magFilter = THREE.NearestFilter;
+        this.textures.set(texKey, map);
+      }
+    }
+    const key = `${source.name}|${texKey}|${source.color?.getHexString()}`;
     let mat = this.materials.get(key);
     if (!mat) {
-      if (source.map) {
-        source.map.colorSpace = THREE.SRGBColorSpace;
-        source.map.magFilter = THREE.NearestFilter;
-      }
       mat = new THREE.MeshToonMaterial({
-        map: source.map,
+        map,
         color: source.color,
         gradientMap: this.gradient,
       });
@@ -112,5 +124,6 @@ export class Models {
 
   dispose(): void {
     this.materials.forEach((m) => m.dispose());
+    this.textures.forEach((t) => t.dispose());
   }
 }

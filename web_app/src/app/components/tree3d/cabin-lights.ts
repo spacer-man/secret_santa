@@ -252,6 +252,7 @@ export class CabinLights {
   private readonly tmp = new THREE.Color();
   private readonly tmp2 = new THREE.Color();
   private readonly tmp3 = new THREE.Color();
+  private readonly flakeColor = new THREE.Color();
   private readonly mat4 = new THREE.Matrix4();
   private readonly spin = new THREE.Quaternion();
   private readonly q = new THREE.Quaternion();
@@ -259,6 +260,7 @@ export class CabinLights {
   private readonly one = new THREE.Vector3();
   /** Skin chosen at this moment of the clock: programs count from here */
   private since = -1;
+  private lastTick = -1;
 
   /**
    * @param edges roof edges in cabin space: [from, to] (bulbs hang below them)
@@ -496,7 +498,10 @@ export class CabinLights {
   // ---------- Skin ----------
 
   setSkin(skin: LightSkin | null): void {
-    if (skin !== this.skin) this.since = -1;
+    if (skin !== this.skin) {
+      this.since = -1;
+      this.lastTick = -1;
+    }
     this.skin = skin;
     this.group.visible = !!skin;
     if (!skin) return;
@@ -605,6 +610,9 @@ export class CabinLights {
 
   update(t: number): void {
     if (!this.skin || !this.mesh) return;
+    // Updating 300-600 instance colours/matrices at ~30 Hz looks smooth and halves GPU buffer uploads
+    if (this.lastTick >= 0 && t - this.lastTick < 0.03) return;
+    this.lastTick = t;
     const def = SKINS[this.skin];
     if (this.since < 0) this.since = t;
 
@@ -643,7 +651,7 @@ export class CabinLights {
     }
 
     if (this.flakeMesh) {
-      const fc = new THREE.Color(def.flake ?? 0xffffff);
+      const fc = this.flakeColor.set(def.flake ?? 0xffffff);
       this.flakes.forEach((f, i) => {
         let k = this.flakeLevel(cur, f, t);
         if (w > 0) k += (this.flakeLevel(next, f, t) - k) * w;
@@ -660,10 +668,13 @@ export class CabinLights {
     }
 
     const breathe = 0.85 + 0.15 * Math.sin(t * 1.3);
-    const many = this.skin === 'multi' || this.skin === 'rainbow';
-    this.glows.forEach(
-      (g, k) => (g.material.opacity = (many ? 0.35 + 0.25 * Math.sin(t * 4 - k) : 0.45) * breathe),
-    );
+    if (this.bloom <= 1) {
+      const many = this.skin === 'multi' || this.skin === 'rainbow';
+      this.glows.forEach(
+        (g, k) =>
+          (g.material.opacity = (many ? 0.35 + 0.25 * Math.sin(t * 4 - k) : 0.45) * breathe),
+      );
+    }
     this.light.intensity = 3.5 * breathe;
   }
 

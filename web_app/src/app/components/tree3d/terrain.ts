@@ -8,8 +8,13 @@ import * as THREE from 'three';
 
 const PLAZA = 7.25;
 const CABIN_ANGLE = (14 / 20) * Math.PI * 2 - 0.12;
-const CABIN = new THREE.Vector2(Math.cos(CABIN_ANGLE) * 12.5, Math.sin(CABIN_ANGLE) * 12.5);
-const GATE = new THREE.Vector2(Math.cos(CABIN_ANGLE) * 8.6, Math.sin(CABIN_ANGLE) * 8.6);
+const CABIN_X = Math.cos(CABIN_ANGLE) * 12.5;
+const CABIN_Z = Math.sin(CABIN_ANGLE) * 12.5;
+const GATE_X = Math.cos(CABIN_ANGLE) * 8.6;
+const GATE_Z = Math.sin(CABIN_ANGLE) * 8.6;
+const SEG_DX = CABIN_X - GATE_X;
+const SEG_DZ = CABIN_Z - GATE_Z;
+const SEG_LEN2 = SEG_DX * SEG_DX + SEG_DZ * SEG_DZ;
 
 function rand(seed: number): number {
   const x = Math.sin(seed * 9301 + 49297) * 233280;
@@ -22,36 +27,44 @@ const smooth = (e0: number, e1: number, x: number) => {
 };
 
 /** Mounds on the field: x, z, radius, height */
-const MOUNDS: [number, number, number, number][] = [];
+const MOUNDS: [number, number, number, number, number, number][] = [];
 for (let i = 0; i < 46; i++) {
   const a = rand(i * 1.7 + 3) * Math.PI * 2;
   const r = 11 + Math.pow(rand(i * 2.3 + 1), 0.8) * 32;
   const size = 1.1 + rand(i * 5.1) * 1.8 * (r / 22);
-  MOUNDS.push([Math.cos(a) * r, Math.sin(a) * r, size, 0.9 + rand(i * 4.7) * 1.4]);
+  MOUNDS.push([
+    Math.cos(a) * r,
+    Math.sin(a) * r,
+    size * size * 4,
+    1 / (size * size * 0.6),
+    0.9 + rand(i * 4.7) * 1.4,
+    size,
+  ]);
 }
 
-function distToSegment(p: THREE.Vector2, a: THREE.Vector2, b: THREE.Vector2): number {
-  const ab = b.clone().sub(a);
-  const t = Math.min(1, Math.max(0, p.clone().sub(a).dot(ab) / ab.lengthSq()));
-  return p.distanceTo(a.clone().addScaledVector(ab, t));
+function distToCabinPath(x: number, z: number): number {
+  const t = Math.min(1, Math.max(0, ((x - GATE_X) * SEG_DX + (z - GATE_Z) * SEG_DZ) / SEG_LEN2));
+  return Math.hypot(x - (GATE_X + SEG_DX * t), z - (GATE_Z + SEG_DZ * t));
 }
 
 export function terrainHeight(x: number, z: number): number {
   const r = Math.hypot(x, z);
   if (r < PLAZA) return 0;
   const a = Math.atan2(z, x);
-  const p = new THREE.Vector2(x, z);
 
   // Drift along the outside of the fence, its height varies around the circle
   const ridgeH = 1.0 * (0.65 + 0.35 * Math.sin(a * 5 + 1) * Math.sin(a * 3 - 0.5));
-  let h = ridgeH * Math.exp(-(((r - 9.6) / 0.6) ** 2));
-  // A small drift on the inner side of the fence
-  h += 0.18 * Math.exp(-(((r - 8.15) / 0.28) ** 2));
+  const dOut = (r - 9.6) / 0.6;
+  const dIn = (r - 8.15) / 0.28;
+  let h = ridgeH * Math.exp(-(dOut * dOut)) + 0.18 * Math.exp(-(dIn * dIn));
 
   // Mounds and gentle waves on the field
-  for (const [mx, mz, mr, mh] of MOUNDS) {
-    const d2 = (x - mx) ** 2 + (z - mz) ** 2;
-    if (d2 < mr * mr * 4) h += mh * Math.exp(-d2 / (mr * mr * 0.6));
+  for (let i = 0; i < MOUNDS.length; i++) {
+    const m = MOUNDS[i];
+    const dx = x - m[0];
+    const dz = z - m[1];
+    const d2 = dx * dx + dz * dz;
+    if (d2 < m[2]) h += m[4] * Math.exp(-d2 * m[3]);
   }
   h +=
     smooth(10, 16, r) *
@@ -60,8 +73,8 @@ export function terrainHeight(x: number, z: number): number {
 
   // Flat around the cabin and on the path from the gate to the porch
   const flat = Math.max(
-    1 - smooth(3.6, 5.2, p.distanceTo(CABIN)),
-    1 - smooth(0.9, 1.7, distToSegment(p, GATE, CABIN)),
+    1 - smooth(3.6, 5.2, Math.hypot(x - CABIN_X, z - CABIN_Z)),
+    1 - smooth(0.9, 1.7, distToCabinPath(x, z)),
   );
   h *= 1 - flat;
 
@@ -72,10 +85,11 @@ export function terrainHeight(x: number, z: number): number {
 /** Terrain mesh: polar grid, denser near the courtyard */
 export function terrainGeometry(): THREE.BufferGeometry {
   // Dense enough for smooth drifts (toon steps show every facet)
-  const rings = 96;
-  const segs = 256;
-  const positions: number[] = [];
-  const index: number[] = [];
+  const rings = 72;
+  const segs = 192;
+  const positions = new Float32Array((rings + 1) * segs * 3);
+  const index = new Uint16Array(rings * segs * 6);
+  let p = 0;
   for (let i = 0; i <= rings; i++) {
     const t = i / rings;
     const r = PLAZA - 0.05 + (70 - PLAZA) * Math.pow(t, 1.6);
@@ -83,21 +97,29 @@ export function terrainGeometry(): THREE.BufferGeometry {
       const a = (j / segs) * Math.PI * 2;
       const x = Math.cos(a) * r;
       const z = Math.sin(a) * r;
-      positions.push(x, terrainHeight(x, z), z);
+      positions[p++] = x;
+      positions[p++] = terrainHeight(x, z);
+      positions[p++] = z;
     }
   }
+  let q = 0;
   for (let i = 0; i < rings; i++) {
     for (let j = 0; j < segs; j++) {
       const a = i * segs + j;
       const b = i * segs + ((j + 1) % segs);
       const c = (i + 1) * segs + j;
       const d = (i + 1) * segs + ((j + 1) % segs);
-      index.push(a, b, c, b, d, c);
+      index[q++] = a;
+      index[q++] = b;
+      index[q++] = c;
+      index[q++] = b;
+      index[q++] = d;
+      index[q++] = c;
     }
   }
   const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  g.setIndex(index);
+  g.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  g.setIndex(new THREE.BufferAttribute(index, 1));
   g.computeVertexNormals();
   return g;
 }

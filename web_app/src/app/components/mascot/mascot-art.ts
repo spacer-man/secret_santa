@@ -424,6 +424,11 @@ export class MascotArt {
   private readonly variants = new WeakMap<Element, string[]>();
   /** Extra pencil passes of the outlined shapes (elements this component adds itself) */
   private readonly passes = new Map<Element, Pass[]>();
+  /** Cached active SVG shapes & patterns so each boil tick avoids querySelectorAll */
+  private cachedSvg?: SVGSVGElement;
+  private cachedShapes: { el: SVGElement; list: string[]; extra?: Pass[] }[] = [];
+  private cachedPatterns: SVGPatternElement[] = [];
+  private shapesDirty = true;
   protected readonly act = signal<Act | null>(null);
   private timers: ReturnType<typeof setTimeout>[] = [];
   private calm = false;
@@ -434,23 +439,44 @@ export class MascotArt {
       this.draw();
       if (this.calm) return;
       // Off the screen (scrolled down to the scene) or in a hidden tab he doesn't boil:
-      // every boil step repaints the whole drawing
+      // unsubscribe completely so the global boil timer sleeps when no mascot is visible
       let seen = true;
-      const io = new IntersectionObserver(([e]) => (seen = e.isIntersecting));
+      let unboil: (() => void) | undefined;
+      const onBoil = () => this.draw();
+      const syncBoil = () => {
+        const active = seen && !document.hidden;
+        if (active && !unboil) {
+          unboil = boil(onBoil);
+          this.draw();
+        } else if (!active && unboil) {
+          unboil();
+          unboil = undefined;
+        }
+      };
+      const io = new IntersectionObserver(([e]) => {
+        seen = e.isIntersecting;
+        syncBoil();
+      });
       io.observe(this.host.nativeElement);
-      destroy.onDestroy(() => io.disconnect());
-      destroy.onDestroy(boil(() => seen && !document.hidden && this.draw()));
+      document.addEventListener('visibilitychange', syncBoil);
+      syncBoil();
+      destroy.onDestroy(() => {
+        io.disconnect();
+        document.removeEventListener('visibilitychange', syncBoil);
+        unboil?.();
+      });
       // Breathing, swaying, blinking: stepped like drawn animation, not 60 repaints a second
       destroy.onDestroy(steppedMotion(this.host.nativeElement));
       if (this.hello()) this.later(() => this.play('wave'), 500);
       this.idle();
     });
     const destroy = inject(DestroyRef);
-    // Another hero or character: he hops, as if just put on
+    // Another hero or character: he hops, as if just put on, and rebuilds shape cache
     let first = true;
     effect(() => {
       this.hero();
       this.mood();
+      this.shapesDirty = true;
       if (!first) this.play('hop');
       first = false;
     });
@@ -464,34 +490,48 @@ export class MascotArt {
   /** Shows the current variant of the drawing: every line and the hatching are a bit different */
   private draw(): void {
     const frame = boilFrame;
-    const svg = this.host.nativeElement.querySelector('svg');
+    const svg =
+      this.cachedSvg ??
+      (this.cachedSvg = this.host.nativeElement.querySelector('svg') ?? undefined);
     if (!svg) return;
-    // Extra passes of shapes that are gone (another hat, another beard) go too
-    for (const [el, extra] of this.passes) {
-      if (el.isConnected) continue;
-      extra.forEach((pass) => pass.el.remove());
-      this.passes.delete(el);
-    }
-    for (const el of svg.querySelectorAll<SVGElement>('path, ellipse, circle, rect')) {
-      if (el.matches(STILL)) continue;
-      let list = this.variants.get(el);
-      if (!list) {
-        const amp = BOIL_AMP * (el.matches(FINE) ? 0.5 : 1);
-        list = variantsOf(el, 0, amp);
-        this.variants.set(el, list);
-        if (el.matches(OUTLINED)) this.passes.set(el, this.morePasses(el, amp));
+    if (this.shapesDirty) {
+      this.shapesDirty = false;
+      // Extra passes of shapes that are gone (another hat, another beard) go too
+      for (const [el, extra] of this.passes) {
+        if (el.isConnected) continue;
+        extra.forEach((pass) => pass.el.remove());
+        this.passes.delete(el);
       }
-      show(el, list[frame]);
-      this.passes.get(el)?.forEach((pass) => show(pass.el, pass.list[frame]));
+      this.cachedShapes = [];
+      for (const el of svg.querySelectorAll<SVGElement>('path, ellipse, circle, rect')) {
+        if (el.matches(STILL)) continue;
+        let list = this.variants.get(el);
+        let extra = this.passes.get(el);
+        if (!list) {
+          const amp = BOIL_AMP * (el.matches(FINE) ? 0.5 : 1);
+          list = variantsOf(el, 0, amp);
+          this.variants.set(el, list);
+          if (el.matches(OUTLINED)) {
+            extra = this.morePasses(el, amp);
+            this.passes.set(el, extra);
+          }
+        }
+        this.cachedShapes.push({ el, list, extra });
+      }
+      this.cachedPatterns = Array.from(svg.querySelectorAll('pattern'));
+    }
+    for (let i = 0; i < this.cachedShapes.length; i++) {
+      const s = this.cachedShapes[i];
+      show(s.el, s.list[frame]);
+      if (s.extra) {
+        for (let j = 0; j < s.extra.length; j++) show(s.extra[j].el, s.extra[j].list[frame]);
+      }
     }
     // The hatching is laid anew: another lean and another place of the strokes
     const rnd = random(frame * 31 + 5);
-    for (const pattern of svg.querySelectorAll('pattern')) {
-      const angle = HATCH_ANGLE + rnd() * 3;
-      pattern.setAttribute(
-        'patternTransform',
-        `rotate(${angle.toFixed(1)}) translate(${(rnd() * 20).toFixed(1)} ${(rnd() * 12).toFixed(1)})`,
-      );
+    const tx = `rotate(${(HATCH_ANGLE + rnd() * 3).toFixed(1)}) translate(${(rnd() * 20).toFixed(1)} ${(rnd() * 12).toFixed(1)})`;
+    for (let i = 0; i < this.cachedPatterns.length; i++) {
+      this.cachedPatterns[i].setAttribute('patternTransform', tx);
     }
     // The pencil lifts in other places of the outline
     svg.style.setProperty('--m-dash', String(frame * 23));

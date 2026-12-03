@@ -97,13 +97,13 @@ function slopeNormal(i: number, f: number, theta: number, out: THREE.Vector3): T
 }
 
 /** Fraction down tier i at which its slope reaches height y (averaged around the tier) */
-function fractionAt(i: number, y: number): number {
+function fractionAt(i: number, y: number, lobe = LOBE_MEAN): number {
   const [bottom, h] = TIERS[i];
   let lo = 0;
   let hi = 1;
-  for (let k = 0; k < 30; k++) {
+  for (let k = 0; k < 18; k++) {
     const mid = (lo + hi) / 2;
-    const ym = bottom + h - h * mid - droop(mid, LOBE_MEAN);
+    const ym = bottom + h - h * mid - droop(mid, lobe);
     if (ym > y) lo = mid;
     else hi = mid;
   }
@@ -121,6 +121,45 @@ export function treeRadius(y: number): number {
     r = Math.max(r, radius * Math.pow(f, 0.85) * mean);
   });
   return r;
+}
+
+/** Radius of the tree slope at exact height y and angle theta (analytic, matches buildFirTree) */
+export function treeRadiusAt(y: number, theta: number): number {
+  let r = 0;
+  for (let i = 0; i < TIERS.length; i++) {
+    const [bottom, h, radius] = TIERS[i];
+    const lobe = lobeShape(i, theta);
+    const rimY = bottom - droop(1, lobe);
+    if (y < rimY || y > bottom + h) continue;
+    const f = fractionAt(i, y, lobe);
+    const rad = radius * Math.pow(f, 0.85) * radialFactor(f, lobe, lobeAmp(i, theta));
+    if (rad > r) r = rad;
+  }
+  return r;
+}
+
+/** Most protruding branch tip near angle `a` at the rim of tier `tierIndex` */
+export function treeBranchTip(
+  tierIndex: number,
+  a: number,
+): { r: number; a: number; y: number } | null {
+  const tier = TIERS[tierIndex];
+  if (!tier) return null;
+  const [bottom] = tier;
+  let best: { r: number; a: number; y: number } | null = null;
+  for (const da of [-0.12, -0.06, 0, 0.06, 0.12]) {
+    const aa = a + da;
+    const lobe = lobeShape(tierIndex, aa);
+    const rimY = bottom - droop(1, lobe);
+    for (const dy of [0.02, 0.1, 0.18]) {
+      const y = bottom + dy;
+      if (y < rimY) continue;
+      const f = fractionAt(tierIndex, y, lobe);
+      const r = tier[2] * Math.pow(f, 0.85) * radialFactor(f, lobe, lobeAmp(tierIndex, aa));
+      if (!best || r > best.r) best = { r, a: aa, y };
+    }
+  }
+  return best && best.r > 0.3 ? best : null;
 }
 
 // ---- Geometry ---- //

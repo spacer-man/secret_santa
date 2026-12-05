@@ -33,8 +33,8 @@ const rank = (it: ShopItem): number => (it.friends ? 1e6 + it.friends : 0);
       <span
         class="shop-tab-mark"
         [class.to-right]="markRight()"
-        [style.--mark-l]="markPct(mark().lo)"
-        [style.--mark-r]="markPct(2 - mark().hi)"
+        [style.left]="markEdge(mark().lo)"
+        [style.right]="markEdge(2 - mark().hi)"
       ></span>
       @for (tab of tabs; track tab.key; let i = $index) {
         <button
@@ -247,32 +247,31 @@ const rank = (it: ShopItem): number => (it.friends ? 1e6 + it.friends : 0);
     .shop-tab.on {
       color: var(--paper);
     }
-    @media (hover: hover) {
+    @media (hover: hover) and (pointer: fine) {
       .shop-tab:not(.on):hover {
         color: var(--ink);
         transition-delay: 0s;
       }
+      .card-icon img {
+        filter: drop-shadow(0 3px 4px rgba(0, 0, 0, 0.3));
+      }
     }
-    /* Edges of the mark move one after another: the leading one first, the other catches up.
-       Clipping a constant-width mark avoids rebuilding its ink SVG on every animation frame. */
+    /* Edges of the mark move one after another: the leading one first, the other catches up */
     .shop-tab-mark {
       position: absolute;
       z-index: 0;
       top: 0.25rem;
       bottom: 0.25rem;
-      left: 0.25rem;
-      right: 0.25rem;
-      clip-path: inset(-18px var(--mark-r) -18px var(--mark-l));
     }
     .shop-tab-mark.to-right {
       transition:
-        --mark-r calc(var(--tab-ms) * 0.55) cubic-bezier(0.3, 0, 0.2, 1),
-        --mark-l calc(var(--tab-ms) * 0.55) cubic-bezier(0.5, 0, 0.3, 1) calc(var(--tab-ms) * 0.45);
+        right calc(var(--tab-ms) * 0.55) cubic-bezier(0.3, 0, 0.2, 1),
+        left calc(var(--tab-ms) * 0.55) cubic-bezier(0.5, 0, 0.3, 1) calc(var(--tab-ms) * 0.45);
     }
     .shop-tab-mark:not(.to-right) {
       transition:
-        --mark-l calc(var(--tab-ms) * 0.55) cubic-bezier(0.3, 0, 0.2, 1),
-        --mark-r calc(var(--tab-ms) * 0.55) cubic-bezier(0.5, 0, 0.3, 1) calc(var(--tab-ms) * 0.45);
+        left calc(var(--tab-ms) * 0.55) cubic-bezier(0.3, 0, 0.2, 1),
+        right calc(var(--tab-ms) * 0.55) cubic-bezier(0.5, 0, 0.3, 1) calc(var(--tab-ms) * 0.45);
     }
     .shop-pages {
       position: relative;
@@ -382,7 +381,6 @@ const rank = (it: ShopItem): number => (it.friends ? 1e6 + it.friends : 0);
       width: 5.2rem;
       height: 5.2rem;
       margin: -0.3rem auto -0.2rem;
-      filter: drop-shadow(0 3px 4px rgba(0, 0, 0, 0.3));
     }
     .set-icons img {
       display: block;
@@ -637,9 +635,9 @@ export class ShopSheet implements OnDestroy {
     return keys.filter((k) => this.shop.item(k)?.owned).length;
   }
 
-  /** Inset percentage of the mark for `n` tabs from that edge (3 equal tabs, see the CSS) */
-  protected markPct(n: number): string {
-    return `${((n * 100) / 3).toFixed(3)}%`;
+  /** Left / right inset of the mark for `n` tabs from that edge (3 equal tabs, see the CSS) */
+  protected markEdge(n: number): string {
+    return `calc(0.25rem + ${n.toFixed(3)} * (100% - 0.1rem) / 3)`;
   }
 
   protected hover(e: PointerEvent, i: number): void {

@@ -102,7 +102,7 @@ function classAffectsDrawing(oldVal: string | null, el: Element): boolean {
 }
 
 /** What "boils": a few variants of the drawing are shown in turn, as in drawn animation */
-const BOILING = '.seal, .btn-primary, .doodle, .load-bar, .load-bar > span';
+const BOILING = '.seal, .btn-primary, .doodle, .load-bar, .load-bar > span, .hero-emoji, .sheet-emoji';
 /**
  * Every boiling drawing is "free": each variant is its own layer and CSS switches them
  * (the compositor does it, not a timer). It goes on while the page is busy (the loading
@@ -1083,7 +1083,8 @@ function scribble(w: number, h: number, round: boolean, seed: number): string[] 
 /** The user asked the system for less motion: no drawing animations, no boiling */
 const CALM = !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 /** A real pointer (mouse): only then is there a hover to answer (a phone has none) */
-const HOVER = !!window.matchMedia?.('(hover: hover)').matches;
+const HOVER = !!window.matchMedia?.('(hover: hover) and (pointer: fine)').matches;
+const COARSE = !!window.matchMedia?.('(pointer: coarse)').matches;
 
 /** Elements that answer to the pointer */
 const BUTTONS =
@@ -1218,22 +1219,48 @@ function toothMask(name: string, field: Float32Array, min: number): void {
 @Injectable({ providedIn: 'root' })
 export class Handmade {
   private readonly drawings = new Map<HTMLElement, Drawing>();
+  private tabMarkLast = 0;
+  private tabMarkSettle = 0;
   // Redraw on the next frame: changing the drawing inside the callback makes the observer loop
-  private readonly resizes = new ResizeObserver((entries) =>
-    requestAnimationFrame(() => this.redrawBatch(entries.map((e) => e.target as HTMLElement))),
-  );
+  private readonly resizes = new ResizeObserver((entries) => {
+    const immediate: HTMLElement[] = [];
+    let mark: HTMLElement | null = null;
+    for (let i = 0; i < entries.length; i++) {
+      const el = entries[i].target as HTMLElement;
+      if (el.classList.contains('shop-tab-mark')) mark = el;
+      else immediate.push(el);
+    }
+    if (immediate.length) {
+      requestAnimationFrame(() => this.redrawBatch(immediate));
+    }
+    if (mark) {
+      const target = mark;
+      const now = performance.now();
+      window.clearTimeout(this.tabMarkSettle);
+      if (now - this.tabMarkLast >= 50) {
+        this.tabMarkLast = now;
+        requestAnimationFrame(() => this.redrawBatch([target]));
+      }
+      // Guarantee the final resting position of the mark always draws sharp pencil edges
+      this.tabMarkSettle = window.setTimeout(() => {
+        this.tabMarkLast = performance.now();
+        this.redrawBatch([target]);
+      }, 65);
+    }
+  });
   private observer?: MutationObserver;
   private counter = 0;
   private queued = false;
 
   start(): void {
-    // Texture of pencil on paper: masks made once from one noise field and tiled (much
-    // cheaper than an SVG filter per drawing). At most 2x DPR (320px) is crisp and saves GPU RAM.
-    const dense = Math.min(2, Math.max(1, Math.round(window.devicePixelRatio || 1)));
-    const tooth = toothField(160 * dense);
-    // Rough for lines, light for hatching (the text on a button must stay readable)
-    toothMask('--hm-grain', tooth, 0.3);
-    toothMask('--hm-grain-soft', tooth, 0.72);
+    // Texture of pencil on paper: 160px tile fits `mask-size: 160px` and builds 4x faster on phones.
+    // On coarse touch screens CSS masks are disabled for scroll tile performance, keeping only the mascot tooth.
+    const tooth = toothField(160);
+    if (!COARSE) {
+      // Rough for lines, light for hatching (the text on a button must stay readable)
+      toothMask('--hm-grain', tooth, 0.3);
+      toothMask('--hm-grain-soft', tooth, 0.72);
+    }
     // The mascot; on the dark sheet the dark paper shows through the pits of his white
     // beard as dirt, so there the tooth is shallower
     toothMask('--m-grain', tooth, 0.56);
@@ -1641,15 +1668,17 @@ export class Handmade {
         this.freeShow(d, !d.hover && !d.press);
       this.outline(el, d);
     };
-    document.addEventListener('pointerover', (e) => {
-      const hit = find(e);
-      if (hit && e.pointerType === 'mouse') set(...hit, 'hover', true);
-    });
+    if (HOVER) {
+      document.addEventListener('pointerover', (e) => {
+        const hit = find(e);
+        if (hit && e.pointerType === 'mouse') set(...hit, 'hover', true);
+      });
+    }
     document.addEventListener('pointerout', (e) => {
       const hit = find(e);
       if (!hit || hit[0].contains(e.relatedTarget as Node | null)) return;
-      set(...hit, 'hover', false);
-      set(...hit, 'press', false);
+      if (HOVER && hit[1].hover) set(...hit, 'hover', false);
+      if (hit[1].press) set(...hit, 'press', false);
     });
     document.addEventListener('pointerdown', (e) => {
       const hit = find(e);

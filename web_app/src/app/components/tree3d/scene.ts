@@ -28,6 +28,8 @@ import { Glitter, buildGlitter, sampleSurface, snowMaterial } from './snow';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+
+const CAN_HOVER = !!window.matchMedia?.('(hover: hover) and (pointer: fine)').matches;
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { HIDDEN_LAYER, emit, pushForward } from './glow';
 import { SunPlace, blendDaylight, daylightAt, sunInScene } from './daytime';
@@ -3128,7 +3130,7 @@ export class TreeWorld {
       this.velocity = 0;
     };
     const move = (e: PointerEvent) => {
-      if (e.pointerType === 'mouse') {
+      if (CAN_HOVER && e.pointerType === 'mouse') {
         const inside = e.target === this.canvas;
         this.mouse = inside ? { x: e.clientX, y: e.clientY } : null;
         this.mouseDirty = inside;

@@ -199,10 +199,18 @@ p {
   font-size: 4rem;
   line-height: 1;
   margin-bottom: 0.5rem;
-  animation: float 4s ease-in-out infinite;
 }
 
 /* ===== Buttons ===== */
+button,
+[role='button'],
+.btn,
+.tabs a {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
 .btn {
   cursor: pointer;
   font: inherit;
@@ -221,7 +229,7 @@ p {
   color: var(--light-color);
 }
 /* Hover only where there is a real pointer: on a phone :hover sticks after a tap */
-@media (hover: hover) {
+@media (hover: hover) and (pointer: fine) {
   .btn:hover {
     transform: scale(1.02);
   }
@@ -241,16 +249,6 @@ p {
 @property --angle {
   syntax: '<angle>';
   initial-value: 0deg;
-  inherits: false;
-}
-@property --mark-l {
-  syntax: '<percentage>';
-  initial-value: 0%;
-  inherits: false;
-}
-@property --mark-r {
-  syntax: '<percentage>';
-  initial-value: 66.667%;
   inherits: false;
 }
 
@@ -277,7 +275,7 @@ p {
   filter: blur(1.2rem);
   animation: 10s spin linear infinite;
 }
-@media (hover: hover) {
+@media (hover: hover) and (pointer: fine) {
   .btn-primary:hover:not(:disabled) {
     color: var(--light-color);
     background-color: var(--primary-color-hovered);
@@ -763,11 +761,6 @@ blockquote {
 @keyframes spin {
   to {
     --angle: 360deg;
-  }
-}
-@keyframes float {
-  50% {
-    transform: translateY(-8px);
   }
 }
 @keyframes wiggle {
@@ -1865,7 +1858,8 @@ svg.hm {
   --hm: var(--stamp);
 }
 
-/* Grain of the pencil: tiled masks made by core/handmade.ts (strong on lines, weak on hatching) */
+/* Grain of the pencil: tiled masks made by core/handmade.ts (strong on fills/washes, weak on hatching).
+   Thin lines, borders and the tall page frame skip mask passes to avoid GPU tile checkerboarding on scroll. */
 svg.hm {
   -webkit-mask-image: var(--hm-grain);
   mask-image: var(--hm-grain);
@@ -1880,12 +1874,34 @@ svg.hm-note {
   -webkit-mask-image: var(--hm-grain-soft);
   mask-image: var(--hm-grain-soft);
 }
-/* No grain on the frame over the animated scene and on the paper tags */
+/* No grain on the frame over the animated scene, paper tags, full-page sheet frame or thin rules */
 svg.hm-picture,
 svg.hm-tag,
-svg.hm-tag-round {
+svg.hm-tag-round,
+svg.hm-sheet-frame,
+svg.hm-card,
+svg.hm-light,
+svg.hm-rule,
+svg.hm-top-rule,
+svg.hm-title,
+svg.hm-underline,
+svg.hm-bar-track,
+svg.hm-stamp,
+svg.hm-field {
   -webkit-mask-image: none;
   mask-image: none;
+}
+/* On touch screens skip CSS masks and blurred drop-shadows on scrolling SVGs/images so Android/Telegram
+   WebView does not drop or block-rasterize tiles during fast scrolling */
+@media (pointer: coarse) {
+  svg.hm,
+  svg.hm-outline {
+    -webkit-mask-image: none !important;
+    mask-image: none !important;
+  }
+  .sheet-figure {
+    filter: none;
+  }
 }
 
 /* Buttons under the pointer: brighter on hover, a touch darker while pressed (the drawing also spreads) */
@@ -2972,10 +2988,10 @@ svg.hm-field {
 }
 
 /* Free boiling (handmade.ts, FREE_BOIL): the variants are layers whose opacity the compositor
-   switches (Web Animations on one clock, see freeShow), so nothing is redrawn and the drawings
-   keep boiling while the page is busy building the scene */
+   switches (Web Animations on one clock, see freeShow). Active animations are promoted on demand
+   without keeping permanent compositor layers across every button while scrolling. */
 svg.hm.hm-free {
-  will-change: opacity;
+  will-change: auto;
 }
 
 /* Time of day: where the sun is counted for */

@@ -784,3 +784,20 @@ def test_items_are_kept_by_user_item_table():
             return sum(1 for user_id in items if user_id not in ids)
 
     assert run(orphans()) == 0
+
+
+def test_handoff_one_time(mail):
+    token = email_login(mail, "handoff@example.com")
+    client.put("/api/me", headers=bearer(token), json={"timezone": "UTC+3"})
+
+    started = client.post("/api/auth/handoff/start", headers=bearer(token))
+    assert started.status_code == 200
+    code = started.json()["code"]
+
+    exchanged = client.post("/api/auth/handoff", json={"code": code})
+    assert exchanged.status_code == 200
+    browser_token = exchanged.json()["token"]
+    assert client.get("/api/me", headers=bearer(browser_token)).json()["timezone"] == "UTC+3"
+
+    # Replaying the same code fails cleanly
+    assert client.post("/api/auth/handoff", json={"code": code}).status_code == 401

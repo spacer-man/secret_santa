@@ -97,7 +97,7 @@ export class App {
     document.title = this.i18n.t('appName');
 
     this.router.events.pipe(filter((e) => e instanceof NavigationEnd)).subscribe((e) => {
-      const path = (e as NavigationEnd).urlAfterRedirects.split('?')[0];
+      const path = (e as NavigationEnd).urlAfterRedirects.split(/[?#]/)[0];
       this.currentRoute.set(path);
       this.showTabs.set(
         !this.store.me()?.deleted &&

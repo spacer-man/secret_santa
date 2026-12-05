@@ -204,6 +204,9 @@ export const en: Dict = {
   // Install (PWA / Telegram shortcut)
   installTitle: 'On your home screen',
   installBtn: 'Install',
+  installBrowserBtn: 'Open & install',
+  installBrowserHint: 'I will open this in your browser signed in, so you can install it to your home screen.',
+  installManualHint: 'Open your browser menu (⋮ or Share) and choose “Add to Home screen”.',
   notNow: 'Not now',
   installDone: 'Got it',
   iosPushWhy: 'On iPhone the gift notification comes only if Santa is on the Home Screen.',

@@ -313,6 +313,8 @@ export class Api {
   };
   login = (widgetData: Record<string, unknown>) => this.signIn('/auth/telegram', widgetData);
   loginGoogle = (credential: string) => this.signIn('/auth/google', { credential });
+  handoffStart = () => this.request<{ code: string }>('POST', '/auth/handoff/start');
+  loginHandoff = (code: string) => this.signIn('/auth/handoff', { code });
   /** Sends a 6-digit code to the e-mail (to sign in or to link it) */
   emailStart = (email: string, language: string) =>
     this.request<{ sent: boolean; resend_after: number }>('POST', '/auth/email/start', {

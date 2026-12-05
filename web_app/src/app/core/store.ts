@@ -4,6 +4,24 @@ import { Api, Config, Delivery, Gift, Me, MyWish, Stats } from './api';
 import { Telegram } from './telegram';
 
 const REF_KEY = 'santa.ref';
+let earlyHandoff: string | null = null;
+
+/** Extracts and strips `#handoff=...` before Angular Router captures the initial hash */
+export function takeHandoffCode(): string | null {
+  if (!location.hash) return null;
+  const params = new URLSearchParams(location.hash.slice(1));
+  const code = params.get('handoff');
+  if (!code) return null;
+  params.delete('handoff');
+  const restHash = params.toString();
+  history.replaceState(
+    null,
+    '',
+    location.pathname + location.search + (restHash ? '#' + restHash : ''),
+  );
+  earlyHandoff = code;
+  return code;
+}
 
 /** App-wide state */
 @Injectable({ providedIn: 'root' })
@@ -59,7 +77,11 @@ export class Store {
   }
 
   private async doLoad(): Promise<void> {
-    const [config] = await Promise.all([this.api.config(), this.refreshStats()]);
+    const [config] = await Promise.all([
+      this.api.config(),
+      this.refreshStats(),
+      this.consumeHandoff(),
+    ]);
     this.config.set(config);
     if (this.api.canAuth) {
       try {
@@ -72,6 +94,20 @@ export class Store {
         this.warmSecondary();
       }
     }
+  }
+
+  /** Exchanges a one-time handoff code from the Mini App into a browser session */
+  private async consumeHandoff(): Promise<void> {
+    if (this.tg.isMiniApp) {
+      earlyHandoff = null;
+      return;
+    }
+    const code = earlyHandoff ?? takeHandoffCode();
+    earlyHandoff = null;
+    if (!code) return;
+    try {
+      await this.api.loginHandoff(code);
+    } catch {}
   }
 
   /** Prefetches secondary tab lists in idle time so tab switches render immediately */

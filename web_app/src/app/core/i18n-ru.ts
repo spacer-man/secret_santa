@@ -199,6 +199,9 @@ export const ru = {
   // Install (PWA / Telegram shortcut)
   installTitle: 'На главный экран',
   installBtn: 'Поставить',
+  installBrowserBtn: 'Открыть и поставить',
+  installBrowserHint: 'Открою в браузере — так приложение можно поставить на главный экран с входом в твой аккаунт.',
+  installManualHint: 'Открой меню браузера (⋮ или «Поделиться») и выбери «Добавить на гл. экран».',
   notNow: 'Не сейчас',
   installDone: 'Понятно',
   iosPushWhy: 'На iPhone уведомление о подарке придёт, только если Санта стоит на экране «Домой».',

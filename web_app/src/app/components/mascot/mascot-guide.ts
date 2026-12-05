@@ -75,6 +75,10 @@ const TYPE_MS = 22;
                 </p>
                 @if (install.way() === 'ios') {
                   <p class="small muted">🔔 {{ i18n.t('iosPushWhy') }}</p>
+                } @else if (install.way() === 'telegram') {
+                  <p class="small muted">{{ i18n.t('installBrowserHint') }}</p>
+                } @else if (install.way() === 'manual') {
+                  <p class="small muted">{{ i18n.t('installManualHint') }}</p>
                 }
               </div>
             </div>
@@ -82,13 +86,13 @@ const TYPE_MS = 22;
               <ios-steps />
             }
             <div class="row mascot-toast-actions">
-              @if (!iosSteps()) {
+              @if (!iosSteps() && install.way() !== 'manual') {
                 <button class="btn btn-primary" (click)="runInstall()">
-                  {{ i18n.t('installBtn') }}
+                  {{ i18n.t(install.way() === 'telegram' ? 'installBrowserBtn' : 'installBtn') }}
                 </button>
               }
               <button class="btn btn-ghost" (click)="dismissInstall()">
-                {{ i18n.t(iosSteps() ? 'installDone' : 'notNow') }}
+                {{ i18n.t(iosSteps() || install.way() === 'manual' ? 'installDone' : 'notNow') }}
               </button>
               <button class="btn btn-ghost" (click)="hideGuide()">
                 {{ i18n.dict.mascot.hideGuide }}
@@ -142,7 +146,9 @@ const TYPE_MS = 22;
             (click)="openBubble()"
             [attr.aria-label]="i18n.dict.mascot.settings"
           >
-            <mascot-art [hero]="mascot.hero()" [mood]="mascot.mood()" [hello]="true" />
+            <span class="mascot-fab-clip">
+              <mascot-art [hero]="mascot.hero()" [mood]="mascot.mood()" [hello]="true" />
+            </span>
           </button>
         }
       }

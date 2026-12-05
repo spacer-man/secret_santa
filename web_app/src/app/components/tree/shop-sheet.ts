@@ -643,46 +643,33 @@ export class ShopSheet implements OnDestroy {
       Array.from(g.querySelectorAll<SVGPathElement>('.tab-edge')),
     );
     const refs = Array.from(svg.querySelectorAll<SVGPathElement>('.tab-snake-ref'));
-    this.ranges1 = refs[0] ? this.measureRanges(refs[0], slots) : [];
-    this.ranges2 = refs[1] ? this.measureRanges(refs[1], slots) : this.ranges1;
+    this.ranges1 = refs[0] ? this.measureRanges(refs[0], slots.length) : [];
+    this.ranges2 = refs[1] ? this.measureRanges(refs[1], slots.length) : this.ranges1;
     this.snapMark(this.activeIndex());
   }
 
-  private measureRanges(pathEl: SVGPathElement, slots: TabSlotBox[]): SnakeRange[] {
+  private measureRanges(pathEl: SVGPathElement, count: number): SnakeRange[] {
     const total = pathEl.getTotalLength();
-    if (!total) return slots.map((_, i) => ({ u0: i * 340, u1: i * 340 + 320 }));
-    const N = 84;
-    const bandX = slots[0].x;
-    const rawX: number[] = [];
-    for (let k = 0; k <= N; k++) rawX.push(pathEl.getPointAtLength((total * k) / N).x);
-    const avgX = rawX.map((_, k) => {
-      let sum = 0;
-      let cnt = 0;
-      for (let j = Math.max(0, k - 2); j <= Math.min(N, k + 2); j++) {
-        sum += rawX[j];
-        cnt++;
-      }
-      return sum / cnt;
-    });
-    return slots.map((s, i) => {
-      const lx0 = s.x - bandX;
-      const lx1 = lx0 + s.w;
-      let k0 = 0;
-      if (i > 0) {
-        const idx = avgX.findIndex((x) => x >= lx0 + 12);
-        k0 = idx === -1 ? Math.round((N * i) / slots.length) : idx;
-      }
-      let k1 = N;
-      if (i < slots.length - 1) {
-        for (let k = N; k >= 0; k--) {
-          if (avgX[k] <= lx1 - 12) {
-            k1 = k;
-            break;
-          }
-        }
-      }
-      return { u0: (k0 / N) * 1000, u1: Math.max((k0 / N) * 1000 + 20, (k1 / N) * 1000) };
-    });
+    const d = pathEl.getAttribute('d') ?? '';
+    const starts = (pathEl.dataset['starts'] ?? '').split(',').map(Number);
+    const ends = (pathEl.dataset['ends'] ?? '').split(',').map(Number);
+    if (!total || starts.length !== count || ends.length !== count) {
+      return Array.from({ length: count }, (_, i) => ({
+        u0: (i / count) * 1000,
+        u1: ((i + 1) / count) * 1000,
+      }));
+    }
+    const probe = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    const lenAt = (idx: number): number => {
+      if (idx <= 0) return 0;
+      if (idx >= d.length) return 1000;
+      probe.setAttribute('d', d.slice(0, idx));
+      return (probe.getTotalLength() / total) * 1000;
+    };
+    return Array.from({ length: count }, (_, i) => ({
+      u0: lenAt(starts[i]),
+      u1: lenAt(ends[i]),
+    }));
   }
 
   private applySnake(r1: SnakeRange, r2: SnakeRange): void {

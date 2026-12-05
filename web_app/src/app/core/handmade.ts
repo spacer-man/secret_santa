@@ -387,34 +387,21 @@ interface Hatch {
   grow?: number;
   /** Emit per-piece `.hm-seq` paths for stroke-by-stroke redraw animation (buttons on layer 0 only) */
   seq?: boolean;
-  /** When set, emit continuous stroked `<path>` layers with this `pathLength` for dasharray crawling */
-  pathLen?: number;
-  /** Identifies the pass class (`tab-snake-1` / `tab-snake-2`) when `pathLen` is set */
-  pass?: number;
 }
 
-/**
- * Pencil hatching of a rectangle or of an ellipse inscribed into it: parallel
- * strokes of uneven pressure; each one starts and ends a little off the edge,
- * bends slightly, and now and then the hand skips a stroke
- */
-function hatch(w0: number, h0: number, round: boolean, o: Hatch): string {
-  const grow = o.grow ?? 0;
-  const [w, h] = [w0 + grow * 2, h0 + grow * 2];
+function hatchStrokes(w: number, h: number, round: boolean, o: Hatch): [Pt, Pt, Pt][] {
   const wobble = ((o.wobble ?? 2.5) * Math.PI) / 180;
   const a = (o.angle * Math.PI) / 180;
   const [dx, dy] = [Math.cos(a), Math.sin(a)];
   const [nx, ny] = [-dy, dx];
   const [cx, cy] = [w / 2, h / 2];
   const reach = Math.abs(nx) * cx + Math.abs(ny) * cy;
-  // Strokes as [from, bend, to]
   const strokes: [Pt, Pt, Pt][] = [];
   let k = 0;
   for (let t = -reach; t <= reach; k++) {
     const step = o.gap * (0.7 + 0.6 * hash(o.seed * 5.1 + k * 3.7));
     const [px, py] = [cx + nx * t, cy + ny * t];
     t += step;
-    // The part of the line inside the shape: s0..s1 along the direction
     let s0: number;
     let s1: number;
     if (round) {
@@ -443,57 +430,64 @@ function hatch(w0: number, h0: number, round: boolean, o: Hatch): string {
       }
       if (!(s1 > s0)) continue;
     }
-    if (hash(o.seed * 9.3 + k * 1.9) < 0.035) continue; // a skipped stroke
-    // Uneven ends: the hand does not stop exactly at the edge
+    if (hash(o.seed * 9.3 + k * 1.9) < 0.035) continue;
     s0 += (hash(o.seed * 2.3 + k * 7.1) - 0.6) * 5;
     s1 += (hash(o.seed * 6.7 + k * 4.3) - 0.4) * 5;
     if (s1 - s0 < 3) continue;
     const bend = (hash(o.seed * 8.9 + k * 2.3) - 0.5) * Math.min(4, (s1 - s0) * 0.04);
-    // The hand keeps one direction, but never exactly: the stroke turns a little about its middle
     const turn = (hash(o.seed * 7.7 + k * 3.1) - 0.5) * 2 * wobble;
     const [tx, ty] = [Math.cos(a + turn), Math.sin(a + turn)];
     const [sm, half] = [(s0 + s1) / 2, (s1 - s0) / 2];
     const [qx, qy] = [px + dx * sm, py + dy * sm];
-    const [x0, y0] = [qx - tx * half, qy - ty * half];
-    const [x1, y1] = [qx + tx * half, qy + ty * half];
-    const [mx, my] = [qx + nx * bend, qy + ny * bend];
     strokes.push([
-      [x0, y0],
-      [mx, my],
-      [x1, y1],
+      [qx - tx * half, qy - ty * half],
+      [qx + nx * bend, qy + ny * bend],
+      [qx + tx * half, qy + ty * half],
     ]);
   }
-  // The pencil is not lifted: it goes there and back, stroke after stroke, as one zigzag line.
-  // The line is cut into pieces of a few strokes, each with its own pressure (tone and width);
-  // they are also what the drawing animation shows one after another.
-  let out = '';
-  // A piece is drawn as three copies of the line: two wide faint ones and the body over them
-  // (see below). Each copy goes its own slightly wavy way, so the soft edge of a stroke is
-  // uneven too: wider here, narrower there, as the hand and the paper make it.
-  const ds = ['', '', ''];
+  return strokes;
+}
+
+function appendWavy(a0: Pt, bend: Pt, a1: Pt, copy: number, i: number, seed: number): string {
   const sway = [1.05, 0.8, 0.4];
+  const len = Math.hypot(a1[0] - a0[0], a1[1] - a0[1]) || 1;
+  const [nx, ny] = [-(a1[1] - a0[1]) / len, (a1[0] - a0[0]) / len];
+  const n = Math.max(2, Math.round(len / 13));
+  let out = '';
+  for (let k = 1; k <= n; k++) {
+    const t = k / n;
+    const u = 1 - t;
+    const off =
+      noise1(k * 0.8 + i * 7.3 + copy * 31.7 + seed * 2.9) *
+      sway[copy] *
+      Math.min(1, t * 4, u * 4);
+    out += `L${r1(u * u * a0[0] + 2 * u * t * bend[0] + t * t * a1[0] + nx * off)} ${r1(
+      u * u * a0[1] + 2 * u * t * bend[1] + t * t * a1[1] + ny * off,
+    )}`;
+  }
+  return out;
+}
+
+const turnCurve = (a0: Pt, a1: Pt, next: Pt, gap: number): string => {
+  const len = Math.hypot(a1[0] - a0[0], a1[1] - a0[1]) || 1;
+  const reach = Math.min(gap * 0.9, 7);
+  const [ux, uy] = [((a1[0] - a0[0]) / len) * reach, ((a1[1] - a0[1]) / len) * reach];
   const p = (pt: Pt) => `${r1(pt[0])} ${r1(pt[1])}`;
-  /** A stroke from `a0` to `a1` bent through `bend`, as points every ~13 px that sway aside */
-  const wavy = (a0: Pt, bend: Pt, a1: Pt, copy: number, i: number): string => {
-    const len = Math.hypot(a1[0] - a0[0], a1[1] - a0[1]) || 1;
-    const [nx, ny] = [-(a1[1] - a0[1]) / len, (a1[0] - a0[0]) / len];
-    const n = Math.max(2, Math.round(len / 13));
-    let path = '';
-    for (let k = 1; k <= n; k++) {
-      const t = k / n;
-      const u = 1 - t;
-      // No sway at the ends: there the copies meet in the turn to the next stroke
-      const off =
-        noise1(k * 0.8 + i * 7.3 + copy * 31.7 + o.seed * 2.9) *
-        sway[copy] *
-        Math.min(1, t * 4, u * 4);
-      path += `L${p([
-        u * u * a0[0] + 2 * u * t * bend[0] + t * t * a1[0] + nx * off,
-        u * u * a0[1] + 2 * u * t * bend[1] + t * t * a1[1] + ny * off,
-      ])}`;
-    }
-    return path;
-  };
+  return `C${p([a1[0] + ux, a1[1] + uy])} ${p([next[0] + ux, next[1] + uy])} ${p(next)}`;
+};
+
+/**
+ * Pencil hatching of a rectangle or of an ellipse inscribed into it: parallel
+ * strokes of uneven pressure; each one starts and ends a little off the edge,
+ * bends slightly, and now and then the hand skips a stroke
+ */
+function hatch(w0: number, h0: number, round: boolean, o: Hatch): string {
+  const grow = o.grow ?? 0;
+  const [w, h] = [w0 + grow * 2, h0 + grow * 2];
+  const strokes = hatchStrokes(w, h, round, o);
+  let out = '';
+  const ds = ['', '', ''];
+  const p = (pt: Pt) => `${r1(pt[0])} ${r1(pt[1])}`;
   const ends = (i: number): [Pt, Pt] => {
     const [from, , to] = strokes[i];
     return i % 2 ? [to, from] : [from, to];
@@ -501,33 +495,18 @@ function hatch(w0: number, h0: number, round: boolean, o: Hatch): string {
   strokes.forEach(([, bend], i) => {
     const [a0, a1] = ends(i);
     ds.forEach((d, copy) => {
-      ds[copy] = (d || `M${p(a0)}`) + wavy(a0, bend, a1, copy, i);
+      ds[copy] = (d || `M${p(a0)}`) + appendWavy(a0, bend, a1, copy, i, o.seed);
     });
     const last = i === strokes.length - 1;
     let next = a1;
     if (!last) {
-      // A round turn beyond the edge into the next stroke: no sharp corner, no crease
       [next] = ends(i + 1);
-      const len = Math.hypot(a1[0] - a0[0], a1[1] - a0[1]) || 1;
-      const reach = Math.min(o.gap * 0.9, 7);
-      const [ux, uy] = [((a1[0] - a0[0]) / len) * reach, ((a1[1] - a0[1]) / len) * reach];
-      const turn = `C${p([a1[0] + ux, a1[1] + uy])} ${p([next[0] + ux, next[1] + uy])} ${p(next)}`;
+      const turn = turnCurve(a0, a1, next, o.gap);
       ds.forEach((_, copy) => (ds[copy] += turn));
     }
     if (!o.seq) {
       if (!last) return;
       const bAvg = Math.max(1, o.lw - 1.4);
-      if (o.pathLen) {
-        const cls = `hm-stroke tab-snake${o.pass ? ` tab-snake-${o.pass}` : ''}`;
-        const pl = ` pathLength="${o.pathLen}"`;
-        out =
-          `<g opacity="${(o.alpha * 0.9).toFixed(2)}">` +
-          `<path class="${cls}"${pl} opacity="0.20" stroke-width="${r1(o.lw + 0.4)}" d="${ds[0]}"/>` +
-          `<path class="${cls}"${pl} opacity="0.42" stroke-width="${r1(o.lw - 0.5)}" d="${ds[1]}"/>` +
-          `<path class="${cls} tab-snake-ref"${pl} opacity="1" stroke-width="${r1(bAvg)}" d="${ds[2]}"/>` +
-          `</g>`;
-        return;
-      }
       let capD = '';
       const addCap = (at: Pt, toward: Pt, sweep: number): void => {
         const len = Math.hypot(toward[0] - at[0], toward[1] - at[1]) || 1;
@@ -1704,17 +1683,84 @@ function strokeLine(x0: number, y0: number, x1: number, y1: number, edge: number
   return `<path class="hm-stroke hm-dark tab-edge" pathLength="1" data-edge="${edge}" stroke-width="1.6" d="${d}"/>`;
 }
 
+function chainedHatchPass(
+  slots: TabSlotBox[],
+  opts: Omit<Hatch, 'grow' | 'seq'>,
+  pass: number,
+): string {
+  const ds = ['', '', ''];
+  const starts: number[] = [];
+  const ends: number[] = [];
+  const p = (pt: Pt) => `${r1(pt[0])} ${r1(pt[1])}`;
+  let prevEnd: Pt | null = null;
+  let prevFrom: Pt | null = null;
+
+  slots.forEach((s, si) => {
+    const strokes = hatchStrokes(s.w, s.h, false, { ...opts, seed: opts.seed + si * 19 });
+    if (!strokes.length) return;
+    const shift = (pt: Pt): Pt => [pt[0] + s.x, pt[1] + s.y];
+    const endsAt = (i: number): [Pt, Pt] => {
+      const [from, , to] = strokes[i];
+      return i % 2 ? [shift(to), shift(from)] : [shift(from), shift(to)];
+    };
+
+    const [first0] = endsAt(0);
+    if (si === 0) {
+      starts.push(0);
+    } else if (prevEnd && prevFrom) {
+      // Soft S-curve bridge through the narrow gap between adjacent tabs
+      const midX = (prevEnd[0] + first0[0]) / 2;
+      const midY = (prevEnd[1] + first0[1]) / 2;
+      const dyPrev = prevEnd[1] - prevFrom[1];
+      const dxPrev = prevEnd[0] - prevFrom[0];
+      const len = Math.hypot(dxPrev, dyPrev) || 1;
+      const ux = (dxPrev / len) * 5;
+      const uy = (dyPrev / len) * 5;
+      const bridge = `C${p([prevEnd[0] + ux, prevEnd[1] + uy])} ${p([midX, midY])} ${p(first0)}`;
+      ds.forEach((_, copy) => (ds[copy] += bridge));
+      starts.push(ds[2].length);
+    }
+
+    let lastA0: Pt = first0;
+    let lastA1: Pt = first0;
+    strokes.forEach(([, bendPt], i) => {
+      const [a0, a1] = endsAt(i);
+      const bend = shift(bendPt);
+      ds.forEach((d, copy) => {
+        ds[copy] = (d || `M${p(a0)}`) + appendWavy(a0, bend, a1, copy, i, opts.seed + si * 19);
+      });
+      if (i < strokes.length - 1) {
+        const [next] = endsAt(i + 1);
+        const turn = turnCurve(a0, a1, next, opts.gap);
+        ds.forEach((_, copy) => (ds[copy] += turn));
+      }
+      lastA0 = a0;
+      lastA1 = a1;
+    });
+    ends.push(ds[2].length);
+    prevFrom = lastA0;
+    prevEnd = lastA1;
+  });
+
+  const bAvg = Math.max(1, opts.lw - 1.4);
+  const cls = `hm-stroke tab-snake tab-snake-${pass}`;
+  const cuts = ` data-starts="${starts.join(',')}" data-ends="${ends.join(',')}"`;
+  return (
+    `<g opacity="${(opts.alpha * 0.9).toFixed(2)}">` +
+    `<path class="${cls}" pathLength="1000" opacity="0.20" stroke-width="${r1(opts.lw + 0.4)}" d="${ds[0]}"/>` +
+    `<path class="${cls}" pathLength="1000" opacity="0.42" stroke-width="${r1(opts.lw - 0.5)}" d="${ds[1]}"/>` +
+    `<path class="${cls} tab-snake-ref" pathLength="1000"${cuts} opacity="1" stroke-width="${r1(bAvg)}" d="${ds[2]}"/>` +
+    `</g>`
+  );
+}
+
 /**
- * Renders the shop tab highlight SVG: subtle per-slot fills, a full-width continuous
- * pencil hatch that crawls like a snake via `--s1-len`/`--s1-off`, and per-slot
- * corner-overshooting outlines that erase and redraw via `stroke-dashoffset`.
+ * Renders the shop tab highlight SVG: subtle per-slot fills, three full-slot
+ * hatchings chained into one continuous snake path via `--s1-len`/`--s1-off`,
+ * and per-slot corner-overshooting outlines that erase and redraw via `stroke-dashoffset`.
  */
 export function shopTabsSvg(w: number, h: number, slots: TabSlotBox[], seed = 17): string {
   if (!slots.length || w <= 0 || h <= 0) return '';
-  const first = slots[0];
-  const last = slots[slots.length - 1];
-  const bandW = last.x + last.w - first.x;
-  const bandH = first.h;
   const angle = -42 + (hash(seed * 1.7) - 0.5) * 6;
 
   const fills = slots
@@ -1727,26 +1773,12 @@ export function shopTabsSvg(w: number, h: number, slots: TabSlotBox[], seed = 17
     .join('');
 
   const snake =
-    `<g transform="translate(${r1(first.x)} ${r1(first.y)})">` +
-    hatch(bandW, bandH, false, {
-      angle,
-      gap: 5.2,
-      lw: 6,
-      alpha: 0.85,
-      seed,
-      pathLen: 1000,
-      pass: 1,
-    }) +
-    hatch(bandW, bandH, false, {
-      angle: angle + 1.5,
-      gap: 12,
-      lw: 4.5,
-      alpha: 0.38,
-      seed: seed + 50,
-      pathLen: 1000,
-      pass: 2,
-    }) +
-    `</g>`;
+    chainedHatchPass(slots, { angle, gap: 5.2, lw: 6, alpha: 0.85, seed }, 1) +
+    chainedHatchPass(
+      slots,
+      { angle: angle + 1.5, gap: 12, lw: 4.5, alpha: 0.38, seed: seed + 50 },
+      2,
+    );
 
   const edges = slots
     .map((s, i) => {

@@ -13,6 +13,7 @@ import { LIGHT_SKINS } from '../tree3d/skins';
 import { ShopSheet } from './shop-sheet';
 import { DebugPanel } from './debug-panel';
 import { SceneSwitch } from '../../core/scene-switch';
+import { PageRoll } from '../../core/page-roll';
 import { City, DAYTIME_MODES, Daytime, DaytimeMode, PHASE_ICONS, Place } from '../../core/daytime';
 
 const SEEN_KEY = 'santa.tree.seen';
@@ -97,7 +98,7 @@ function readSeen(): Record<string, string> | null {
                 [snowfall]="shownSnow()"
                 [daytime]="daytime.sun()"
                 [cabinLights]="shownLights()"
-                [paused]="sheet()?.kind === 'shop' || sheet()?.kind === 'wallet'"
+                [paused]="sheet()?.kind === 'shop' || sheet()?.kind === 'wallet' || pageRoll.rolling()"
                 (cabinClick)="openLights()"
                 (padClick)="openPad($event)"
                 (focused)="cornerFocused.set(true)"
@@ -480,6 +481,16 @@ function readSeen(): Record<string, string> | null {
         }
         <button class="btn btn-secondary wide" (click)="closeSheet()">{{ i18n.t('close') }}</button>
       </div>
+      @if (s.kind === 'shop') {
+        <button
+          class="theme-toggle icon-btn pin-tag sheet-close-pin"
+          (click)="closeSheet()"
+          [attr.aria-label]="i18n.t('close')"
+          [title]="i18n.t('close')"
+        >
+          ✕
+        </button>
+      }
     }
   `,
 })
@@ -497,6 +508,7 @@ export class TreePanel {
   /** Development only: the server allows the debug panel (admins with DEBUG_TOOLS=1) */
   protected readonly debugTools = computed(() => !!this.store.me()?.debug);
   private readonly sceneSwitch = inject(SceneSwitch);
+  protected readonly pageRoll = inject(PageRoll);
   /** Debug: 3D / 2D / no scene; `?scene=` works for everybody, the stored choice only for admins */
   protected readonly sceneMode = computed(() => {
     const mode = this.sceneSwitch.mode();

@@ -1193,9 +1193,24 @@ blockquote {
 .hud-actions .mandarin-chip {
   min-height: 2.4rem;
 }
+@keyframes sheet-full-up {
+  from {
+    transform: translateY(100%);
+  }
+}
 .sheet.tall {
-  max-height: 92vh;
-  max-height: 92dvh;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  margin: 0 auto;
+  height: 100vh;
+  height: 100dvh;
+  max-height: none;
+  transform: none;
+  padding-top: max(1rem, env(safe-area-inset-top));
+  -webkit-overflow-scrolling: touch;
+  animation: sheet-full-up 0.24s cubic-bezier(0.2, 0.9, 0.3, 1);
 }
 .earn b.neg {
   color: var(--second-text-color);
@@ -1594,12 +1609,19 @@ blockquote {
   border-radius: 0;
   box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.35);
 }
+.sheet.tall {
+  border-top: none;
+  box-shadow: 0 0 24px rgba(0, 0, 0, 0.35);
+}
 .sheet::before {
   content: '';
   display: block;
   height: 1px;
   margin: -0.85rem 0 0.4rem;
   background: var(--rule-soft);
+}
+.sheet.tall::before {
+  display: none;
 }
 .sheet h2 {
   font-weight: 300;
@@ -1890,11 +1912,12 @@ svg.hm-note {
   -webkit-mask-image: var(--hm-grain-soft);
   mask-image: var(--hm-grain-soft);
 }
-/* No grain on the tall page sheet backdrop, frame over the animated scene, or paper tags */
+/* No grain on the tall page sheet backdrop, scrollable shop cards, frame over the animated scene, or paper tags */
 svg.hm-picture,
 svg.hm-tag,
 svg.hm-tag-round,
-svg.hm-sheet-frame {
+svg.hm-sheet-frame,
+.sheet.tall svg.hm {
   -webkit-mask-image: none;
   mask-image: none;
 }
@@ -3289,6 +3312,16 @@ svg.hm.hm-free {
 }
 .pin-tag:nth-child(2) {
   transform: rotate(2.5deg);
+}
+.sheet-close-pin {
+  position: fixed;
+  top: max(0.85rem, env(safe-area-inset-top));
+  right: max(0.85rem, calc(50% - 17.15rem));
+  z-index: 32;
+  transform: rotate(2deg);
+}
+.sheet-close-pin > svg.hm {
+  --hm: var(--ink);
 }
 .pin-tag::before {
   content: '';

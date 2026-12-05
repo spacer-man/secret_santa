@@ -29,13 +29,8 @@ const rank = (it: ShopItem): number => (it.friends ? 1e6 + it.friends : 0);
       [style.--tab-ms.ms]="tabMs"
       (pointerleave)="hoverTab.set(null)"
     >
-      <!-- The hatched mark of the active tab: it crawls from tab to tab like a snake -->
-      <span
-        class="shop-tab-mark"
-        [class.to-right]="markRight()"
-        [style.left]="markEdge(mark().lo)"
-        [style.right]="markEdge(2 - mark().hi)"
-      ></span>
+      <!-- The hatched mark of the active tab slides smoothly on GPU without resizing the SVG -->
+      <span class="shop-tab-mark" [style.transform]="markTransform()"></span>
       @for (tab of tabs; track tab.key; let i = $index) {
         <button
           role="tab"
@@ -256,22 +251,16 @@ const rank = (it: ShopItem): number => (it.friends ? 1e6 + it.friends : 0);
         filter: drop-shadow(0 3px 4px rgba(0, 0, 0, 0.3));
       }
     }
-    /* Edges of the mark move one after another: the leading one first, the other catches up */
+    /* GPU-translated active tab highlight: fixed width prevents ResizeObserver SVG redraws during swipe */
     .shop-tab-mark {
       position: absolute;
       z-index: 0;
       top: 0.25rem;
       bottom: 0.25rem;
-    }
-    .shop-tab-mark.to-right {
-      transition:
-        right calc(var(--tab-ms) * 0.55) cubic-bezier(0.3, 0, 0.2, 1),
-        left calc(var(--tab-ms) * 0.55) cubic-bezier(0.5, 0, 0.3, 1) calc(var(--tab-ms) * 0.45);
-    }
-    .shop-tab-mark:not(.to-right) {
-      transition:
-        left calc(var(--tab-ms) * 0.55) cubic-bezier(0.3, 0, 0.2, 1),
-        right calc(var(--tab-ms) * 0.55) cubic-bezier(0.5, 0, 0.3, 1) calc(var(--tab-ms) * 0.45);
+      left: 0.25rem;
+      width: calc((100% - 0.5rem) / 3);
+      transition: transform calc(var(--tab-ms) * 0.85) cubic-bezier(0.25, 0.8, 0.25, 1);
+      will-change: transform;
     }
     .shop-pages {
       position: relative;
@@ -554,16 +543,12 @@ export class ShopSheet implements OnDestroy {
   /** The page turned back (to a tab on the left) */
   protected readonly pageBack = signal(false);
   private readonly activeIndex = computed(() => TABS.findIndex((t) => t.key === this.category()));
-  /** The mark spans tabs lo..hi (fractions: leaning towards the hovered tab) */
-  protected readonly mark = computed(() => {
+  protected readonly markTransform = computed(() => {
     const at = this.activeIndex();
     const hover = this.hoverTab();
-    const lean = 0.16;
-    if (hover === null || hover === at) return { lo: at, hi: at };
-    return hover > at ? { lo: at, hi: at + lean } : { lo: at - lean, hi: at };
+    const lean = hover === null || hover === at ? 0 : hover > at ? 10 : -10;
+    return `translateX(${at * 100 + lean}%)`;
   });
-  /** Which edge leads: the mark goes (or leans) to the right */
-  protected readonly markRight = signal(true);
   protected readonly confirming = signal<string | null>(null);
 
   protected readonly friends = computed(() => this.shop.data()?.friends ?? 0);
@@ -635,14 +620,8 @@ export class ShopSheet implements OnDestroy {
     return keys.filter((k) => this.shop.item(k)?.owned).length;
   }
 
-  /** Left / right inset of the mark for `n` tabs from that edge (3 equal tabs, see the CSS) */
-  protected markEdge(n: number): string {
-    return `calc(0.25rem + ${n.toFixed(3)} * (100% - 0.1rem) / 3)`;
-  }
-
   protected hover(e: PointerEvent, i: number): void {
     if (e.pointerType !== 'mouse') return;
-    this.markRight.set(i > this.activeIndex());
     this.hoverTab.set(i);
   }
 
@@ -655,7 +634,6 @@ export class ShopSheet implements OnDestroy {
     window.clearTimeout(this.swipeTimer);
     this.leaving.set(TABS[from].key);
     this.entering.set(tab);
-    this.markRight.set(to > from);
     this.pageBack.set(to < from);
     this.category.set(tab);
     this.confirming.set(null);

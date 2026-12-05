@@ -38,7 +38,7 @@ type Kind =
 const RULES: [selector: string, kind: Kind][] = [
   ['.festive, .gift-card, .letter-stamp, .mascot-modal, .mascot-toast-card', 'stamp'],
   // Filled buttons and marks: pencil hatching
-  ['.btn-primary, .card-btn.price, .card-btn.primary, .shop-tab-mark, .toast', 'ink-block'],
+  ['.btn-primary, .card-btn.price, .card-btn.primary, .toast', 'ink-block'],
   // Dashed-looking secondary actions: one light line
   ['.btn-ghost', 'light'],
   // Quiet buttons of the shop (cancel, remove): a pale hatching, softer than the price
@@ -387,6 +387,10 @@ interface Hatch {
   grow?: number;
   /** Emit per-piece `.hm-seq` paths for stroke-by-stroke redraw animation (buttons on layer 0 only) */
   seq?: boolean;
+  /** When set, emit continuous stroked `<path>` layers with this `pathLength` for dasharray crawling */
+  pathLen?: number;
+  /** Identifies the pass class (`tab-snake-1` / `tab-snake-2`) when `pathLen` is set */
+  pass?: number;
 }
 
 /**
@@ -513,6 +517,17 @@ function hatch(w0: number, h0: number, round: boolean, o: Hatch): string {
     if (!o.seq) {
       if (!last) return;
       const bAvg = Math.max(1, o.lw - 1.4);
+      if (o.pathLen) {
+        const cls = `hm-stroke tab-snake${o.pass ? ` tab-snake-${o.pass}` : ''}`;
+        const pl = ` pathLength="${o.pathLen}"`;
+        out =
+          `<g opacity="${(o.alpha * 0.9).toFixed(2)}">` +
+          `<path class="${cls}"${pl} opacity="0.20" stroke-width="${r1(o.lw + 0.4)}" d="${ds[0]}"/>` +
+          `<path class="${cls}"${pl} opacity="0.42" stroke-width="${r1(o.lw - 0.5)}" d="${ds[1]}"/>` +
+          `<path class="${cls} tab-snake-ref"${pl} opacity="1" stroke-width="${r1(bAvg)}" d="${ds[2]}"/>` +
+          `</g>`;
+        return;
+      }
       let capD = '';
       const addCap = (at: Pt, toward: Pt, sweep: number): void => {
         const len = Math.hypot(toward[0] - at[0], toward[1] - at[1]) || 1;
@@ -1218,34 +1233,9 @@ function toothMask(name: string, field: Float32Array, min: number): void {
 @Injectable({ providedIn: 'root' })
 export class Handmade {
   private readonly drawings = new Map<HTMLElement, Drawing>();
-  private tabMarkLast = 0;
-  private tabMarkSettle = 0;
   // Redraw on the next frame: changing the drawing inside the callback makes the observer loop
   private readonly resizes = new ResizeObserver((entries) => {
-    const immediate: HTMLElement[] = [];
-    let mark: HTMLElement | null = null;
-    for (let i = 0; i < entries.length; i++) {
-      const el = entries[i].target as HTMLElement;
-      if (el.classList.contains('shop-tab-mark')) mark = el;
-      else immediate.push(el);
-    }
-    if (immediate.length) {
-      requestAnimationFrame(() => this.redrawBatch(immediate));
-    }
-    if (mark) {
-      const target = mark;
-      const now = performance.now();
-      window.clearTimeout(this.tabMarkSettle);
-      if (now - this.tabMarkLast >= 50) {
-        this.tabMarkLast = now;
-        requestAnimationFrame(() => this.redrawBatch([target]));
-      }
-      // Guarantee the final resting position of the mark always draws sharp pencil edges
-      this.tabMarkSettle = window.setTimeout(() => {
-        this.tabMarkLast = performance.now();
-        this.redrawBatch([target]);
-      }, 65);
-    }
+    requestAnimationFrame(() => this.redrawBatch(entries.map((e) => e.target as HTMLElement)));
   });
   private observer?: MutationObserver;
   private counter = 0;
@@ -1688,4 +1678,96 @@ export class Handmade {
     document.addEventListener('pointerup', release);
     document.addEventListener('pointercancel', release);
   }
+}
+
+export interface TabSlotBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+function strokeLine(x0: number, y0: number, x1: number, y1: number, edge: number, seed: number): string {
+  const len = Math.hypot(x1 - x0, y1 - y0) || 1;
+  const n = Math.max(4, Math.round(len / 12));
+  const [nx, ny] = [-(y1 - y0) / len, (x1 - x0) / len];
+  const tilt = (hash(seed * 3.7) - 0.5) * Math.min(2.6, len * 0.012);
+  let d = '';
+  for (let i = 0; i <= n; i++) {
+    const t = i / n;
+    const u = 1 - t;
+    const sway = noise1(i * 0.85 + seed * 2.9) * 0.65 * Math.min(1, t * 4, u * 4);
+    const px = x0 + (x1 - x0) * t + nx * (tilt * (t - 0.5) + sway);
+    const py = y0 + (y1 - y0) * t + ny * (tilt * (t - 0.5) + sway);
+    d += `${i === 0 ? 'M' : 'L'}${r1(px)} ${r1(py)}`;
+  }
+  return `<path class="hm-stroke hm-dark tab-edge" pathLength="1" data-edge="${edge}" stroke-width="1.6" d="${d}"/>`;
+}
+
+/**
+ * Renders the shop tab highlight SVG: subtle per-slot fills, a full-width continuous
+ * pencil hatch that crawls like a snake via `--s1-len`/`--s1-off`, and per-slot
+ * corner-overshooting outlines that erase and redraw via `stroke-dashoffset`.
+ */
+export function shopTabsSvg(w: number, h: number, slots: TabSlotBox[], seed = 17): string {
+  if (!slots.length || w <= 0 || h <= 0) return '';
+  const first = slots[0];
+  const last = slots[slots.length - 1];
+  const bandW = last.x + last.w - first.x;
+  const bandH = first.h;
+  const angle = -42 + (hash(seed * 1.7) - 0.5) * 6;
+
+  const fills = slots
+    .map(
+      (s, i) =>
+        `<g class="tab-fill" data-slot="${i}" style="opacity:0" transform="translate(${r1(s.x)} ${r1(s.y)})">` +
+        path(inkRect(s.w, s.h, 1.2, seed + i * 19), 'hm-fill') +
+        `</g>`,
+    )
+    .join('');
+
+  const snake =
+    `<g transform="translate(${r1(first.x)} ${r1(first.y)})">` +
+    hatch(bandW, bandH, false, {
+      angle,
+      gap: 5.2,
+      lw: 6,
+      alpha: 0.85,
+      seed,
+      pathLen: 1000,
+      pass: 1,
+    }) +
+    hatch(bandW, bandH, false, {
+      angle: angle + 1.5,
+      gap: 12,
+      lw: 4.5,
+      alpha: 0.38,
+      seed: seed + 50,
+      pathLen: 1000,
+      pass: 2,
+    }) +
+    `</g>`;
+
+  const edges = slots
+    .map((s, i) => {
+      const es = seed + 9 + i * 31;
+      const o = (k: number) => 4 * (0.35 + hash(es * 17.3 + k * 5.7));
+      return (
+        `<g class="tab-edges" data-slot="${i}" transform="translate(${r1(s.x)} ${r1(s.y)})">` +
+        strokeLine(-o(1), 0, s.w + o(2), 0, 0, es + 1) +
+        strokeLine(s.w, -o(3), s.w, s.h + o(4), 1, es + 2) +
+        strokeLine(s.w + o(5), s.h, -o(6), s.h, 2, es + 3) +
+        strokeLine(0, s.h + o(7), 0, -o(8), 3, es + 4) +
+        `</g>`
+      );
+    })
+    .join('');
+
+  return (
+    `<svg class="hm hm-ink-block shop-tab-svg" viewBox="0 0 ${w} ${h}" aria-hidden="true">` +
+    fills +
+    snake +
+    edges +
+    `</svg>`
+  );
 }

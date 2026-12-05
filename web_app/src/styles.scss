@@ -98,8 +98,8 @@ body {
     Roboto,
     Arial,
     sans-serif;
-  /* A wall and a painted band behind the sheet */
-  background: linear-gradient(var(--backdrop-top) 0 32vh, var(--backdrop) 32vh 100%) fixed;
+  /* Uniform backdrop colour matching the active theme */
+  background: var(--backdrop-top);
   color: var(--light-color);
   line-height: 1.45;
   -webkit-tap-highlight-color: transparent;
@@ -1912,12 +1912,11 @@ svg.hm-note {
   -webkit-mask-image: var(--hm-grain-soft);
   mask-image: var(--hm-grain-soft);
 }
-/* No grain on the tall page sheet backdrop, scrollable shop cards, frame over the animated scene, or paper tags */
+/* No grain on the tall page sheet frame, frame over the animated scene, or paper tags */
 svg.hm-picture,
 svg.hm-tag,
 svg.hm-tag-round,
-svg.hm-sheet-frame,
-.sheet.tall svg.hm {
+svg.hm-sheet-frame {
   -webkit-mask-image: none;
   mask-image: none;
 }
@@ -2082,6 +2081,22 @@ svg.hm.hm-press {
 .toast > svg.hm {
   --hm: var(--ink);
   --hm-dark: var(--ink);
+}
+svg.hm.shop-tab-svg {
+  inset: 0;
+  left: 0;
+  top: 0;
+  z-index: 0;
+  width: 100%;
+  height: 100%;
+}
+.shop-tab-svg .tab-snake-1 {
+  stroke-dasharray: var(--s1-len, 0) 1050;
+  stroke-dashoffset: var(--s1-off, 0);
+}
+.shop-tab-svg .tab-snake-2 {
+  stroke-dasharray: var(--s2-len, 0) 1050;
+  stroke-dashoffset: var(--s2-off, 0);
 }
 .toast:where(.hm-ready) {
   background: none;

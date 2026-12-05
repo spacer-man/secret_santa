@@ -11,27 +11,98 @@
 const SCRIPT = 'https://telegram.org/js/telegram-web-app.js?59';
 const TIMEOUT_MS = 3000;
 const STORE = 'santa.tgLaunch';
+const MAX_INIT_AGE_S = 6.5 * 24 * 3600;
 
 type Listener = () => void;
 type HomeScreenStatus = 'unsupported' | 'unknown' | 'added' | 'missed';
 
+function inTelegramHost(): boolean {
+  const w = window as unknown as {
+    TelegramWebviewProxy?: unknown;
+    external?: { notify?: unknown };
+    webkit?: { messageHandlers?: { performAction?: unknown } };
+  };
+  return Boolean(
+    w.TelegramWebviewProxy ||
+      w.external?.notify ||
+      w.webkit?.messageHandlers?.performAction ||
+      window.self !== window.top ||
+      /Telegram/i.test(navigator.userAgent),
+  );
+}
+
+function isFreshInitData(params: URLSearchParams): boolean {
+  const raw = params.get('tgWebAppData');
+  if (!raw) return false;
+  const authDate = Number(new URLSearchParams(raw).get('auth_date') ?? 0);
+  return !authDate || Date.now() / 1000 - authDate < MAX_INIT_AGE_S;
+}
+
+function saveLaunch(raw: string): void {
+  try {
+    sessionStorage.setItem(STORE, raw);
+  } catch {
+    /* private mode */
+  }
+  try {
+    localStorage.setItem(STORE, raw);
+  } catch {
+    /* private mode */
+  }
+}
+
+export function clearStoredTelegram(): void {
+  try {
+    sessionStorage.removeItem(STORE);
+  } catch {}
+  try {
+    localStorage.removeItem(STORE);
+  } catch {}
+}
+
 /** Launch parameters Telegram puts into the URL hash (#tgWebAppData=…&tgWebAppPlatform=…) */
 function launchParams(): URLSearchParams {
-  const hash = new URLSearchParams(location.hash.slice(1));
+  const rawHash = location.hash.slice(1);
+  const hash = new URLSearchParams(rawHash);
   if (hash.has('tgWebAppData')) {
-    try {
-      sessionStorage.setItem(STORE, location.hash.slice(1));
-    } catch {
-      /* private mode */
-    }
+    saveLaunch(rawHash);
     return hash;
   }
-  // A reload inside Telegram may come without the hash
-  try {
-    return new URLSearchParams(sessionStorage.getItem(STORE) ?? '');
-  } catch {
-    return new URLSearchParams();
+  const rawSearch = location.search.slice(1);
+  const search = new URLSearchParams(rawSearch);
+  if (search.has('tgWebAppData')) {
+    saveLaunch(rawSearch);
+    return search;
   }
+  // A reload inside Telegram comes without the hash once the router navigates;
+  // sessionStorage may also be cleared by the WebView on reload, so fall back to localStorage inside Telegram.
+  try {
+    const sess = sessionStorage.getItem(STORE);
+    if (sess) {
+      const p = new URLSearchParams(sess);
+      if (isFreshInitData(p)) return p;
+    }
+  } catch {
+    /* ignore */
+  }
+  if (inTelegramHost()) {
+    try {
+      const saved = localStorage.getItem(STORE);
+      if (saved) {
+        const p = new URLSearchParams(saved);
+        if (isFreshInitData(p)) {
+          try {
+            sessionStorage.setItem(STORE, saved);
+          } catch {}
+          return p;
+        }
+        localStorage.removeItem(STORE);
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+  return new URLSearchParams();
 }
 
 export async function loadTelegram(): Promise<void> {

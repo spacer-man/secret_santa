@@ -6,7 +6,9 @@ import { loadTelegram } from './app/core/tg-bridge';
 import { loadLanguage, preloadLanguage } from './app/core/i18n';
 import { catchInstallPrompt } from './app/core/install';
 import { takeHandoffCode } from './app/core/store';
+import { applyEarlyTheme } from './app/core/theme';
 
+applyEarlyTheme();
 // "Installable" comes once and early: catch it before the app starts (see Install)
 catchInstallPrompt();
 // The texts of one language only: start downloading the browser's guess right away

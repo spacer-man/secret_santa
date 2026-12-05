@@ -1,5 +1,6 @@
 import { Injectable, inject } from '@angular/core';
 import { Telegram } from './telegram';
+import { clearStoredTelegram } from './tg-bridge';
 
 export type WishStatus = 'approved' | 'rejected' | 'on_validation';
 export type MediaType = 'image' | 'video' | 'video_note' | 'audio' | 'voice';
@@ -290,7 +291,10 @@ export class Api {
     }
 
     const response = await fetch(`/api${path}`, { method, headers, body: payload });
-    if (response.status === 401 && !this.tg.isMiniApp) this.session = null;
+    if (response.status === 401) {
+      if (this.tg.isMiniApp) clearStoredTelegram();
+      else this.session = null;
+    }
     if (!response.ok) {
       let detail = response.statusText;
       try {

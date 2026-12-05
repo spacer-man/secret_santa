@@ -1,10 +1,32 @@
-import { Component, OnDestroy, computed, inject, input, output, signal } from '@angular/core';
+import {
+  Component,
+  ElementRef,
+  OnDestroy,
+  afterNextRender,
+  computed,
+  inject,
+  input,
+  output,
+  signal,
+  viewChild,
+} from '@angular/core';
 import { ShopCategory, ShopItem, ShopSet } from '../../core/api';
+import { TabSlotBox, shopTabsSvg } from '../../core/handmade';
 import { I18n, Key } from '../../core/i18n';
 import { ShopState } from '../../core/shop';
 import { Store } from '../../core/store';
 import { Telegram } from '../../core/telegram';
 import { TUNING } from '../../core/tuning';
+
+interface SnakeRange {
+  u0: number;
+  u1: number;
+}
+
+const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+const easeOutCubic = (t: number) => 1 - Math.pow(1 - t, 3);
+const easeInOut = (t: number) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
 
 const TABS: { key: ShopCategory; label: Key }[] = [
   { key: 'figure', label: 'tabFigure' },
@@ -23,21 +45,15 @@ const rank = (it: ShopItem): number => (it.friends ? 1e6 + it.friends : 0);
     <h2>{{ i18n.t('shopTitle') }}</h2>
     <p class="shop-balance">{{ f('shopBalance', shop.data()?.balance ?? 0) }}</p>
 
-    <div
-      class="shop-tabs"
-      role="tablist"
-      [style.--tab-ms.ms]="tabMs"
-      (pointerleave)="hoverTab.set(null)"
-    >
-      <!-- The hatched mark of the active tab slides smoothly on GPU without resizing the SVG -->
-      <span class="shop-tab-mark" [style.transform]="markTransform()"></span>
+    <div class="shop-tabs" #tabsRow role="tablist" [style.--tab-ms.ms]="tabMs">
+      <!-- Hand-drawn hatch snake & outline across the tabs (animated smoothly without ResizeObserver redraws) -->
+      <span class="shop-tab-mark" #tabMark aria-hidden="true"></span>
       @for (tab of tabs; track tab.key; let i = $index) {
         <button
           role="tab"
           class="shop-tab"
           [class.on]="category() === tab.key"
           [attr.aria-selected]="category() === tab.key"
-          (pointerenter)="hover($event, i)"
           (click)="selectTab(tab.key)"
         >
           {{ i18n.t(tab.label) }}
@@ -222,6 +238,8 @@ const rank = (it: ShopItem): number => (it.friends ? 1e6 + it.friends : 0);
       padding: 0.25rem;
     }
     .shop-tab {
+      position: relative;
+      z-index: 1;
       flex: 1;
       min-height: 2.5rem;
       font: inherit;
@@ -233,14 +251,11 @@ const rank = (it: ShopItem): number => (it.friends ? 1e6 + it.friends : 0);
       border-radius: 2px;
       font-family: var(--slab);
       cursor: pointer;
-    }
-    .shop-tab {
-      position: relative;
-      z-index: 1;
-      transition: color calc(var(--tab-ms) * 0.5) ease calc(var(--tab-ms) * 0.3);
+      transition: color 0.14s ease 0s;
     }
     .shop-tab.on {
       color: var(--paper);
+      transition: color calc(var(--tab-ms) * 0.25) ease calc(var(--tab-ms) * 0.45);
     }
     @media (hover: hover) and (pointer: fine) {
       .shop-tab:not(.on):hover {
@@ -251,16 +266,11 @@ const rank = (it: ShopItem): number => (it.friends ? 1e6 + it.friends : 0);
         filter: drop-shadow(0 3px 4px rgba(0, 0, 0, 0.3));
       }
     }
-    /* GPU-translated active tab highlight: fixed width prevents ResizeObserver SVG redraws during swipe */
     .shop-tab-mark {
       position: absolute;
+      inset: 0;
       z-index: 0;
-      top: 0.25rem;
-      bottom: 0.25rem;
-      left: 0.25rem;
-      width: calc((100% - 0.5rem) / 3);
-      transition: transform calc(var(--tab-ms) * 0.85) cubic-bezier(0.25, 0.8, 0.25, 1);
-      will-change: transform;
+      pointer-events: none;
     }
     .shop-pages {
       position: relative;
@@ -525,6 +535,9 @@ export class ShopSheet implements OnDestroy {
   /** The user wants to choose a courtyard place for this figure */
   readonly placeFigure = output<string>();
 
+  private readonly tabsRow = viewChild<ElementRef<HTMLElement>>('tabsRow');
+  private readonly tabMark = viewChild<ElementRef<HTMLElement>>('tabMark');
+
   protected readonly tabs = TABS;
   protected readonly tabMs = TUNING.shopTabMs;
   protected readonly pageMs = TUNING.shopPageMs;
@@ -537,18 +550,20 @@ export class ShopSheet implements OnDestroy {
   protected readonly leaving = signal<ShopCategory | null>(null);
   protected readonly entering = signal<ShopCategory | null>(null);
   private swipeTimer = 0;
+  private tabRaf = 0;
+  private tabsRo?: ResizeObserver;
+  private tabSvg: SVGSVGElement | null = null;
+  private tabFills: SVGGElement[] = [];
+  private tabEdgeSets: SVGPathElement[][] = [];
+  private ranges1: SnakeRange[] = [];
+  private ranges2: SnakeRange[] = [];
+  private live1: SnakeRange = { u0: 0, u1: 330 };
+  private live2: SnakeRange = { u0: 0, u1: 330 };
+  private builtSize = '';
   private readonly idleCleanups: (() => void)[] = [];
-  /** The tab under the mouse: the mark leans towards it */
-  protected readonly hoverTab = signal<number | null>(null);
   /** The page turned back (to a tab on the left) */
   protected readonly pageBack = signal(false);
   private readonly activeIndex = computed(() => TABS.findIndex((t) => t.key === this.category()));
-  protected readonly markTransform = computed(() => {
-    const at = this.activeIndex();
-    const hover = this.hoverTab();
-    const lean = hover === null || hover === at ? 0 : hover > at ? 10 : -10;
-    return `translateX(${at * 100 + lean}%)`;
-  });
   protected readonly confirming = signal<string | null>(null);
 
   protected readonly friends = computed(() => this.shop.data()?.friends ?? 0);
@@ -570,6 +585,13 @@ export class ShopSheet implements OnDestroy {
   constructor() {
     this.shop.load();
     this.shop.preloadImages();
+    afterNextRender(() => {
+      const row = this.tabsRow()?.nativeElement;
+      if (!row) return;
+      this.setupTabMark();
+      this.tabsRo = new ResizeObserver(() => this.setupTabMark());
+      this.tabsRo.observe(row);
+    });
     const afterIdle = (fn: () => void, ms: number) => {
       if (typeof requestIdleCallback === 'function') {
         const id = requestIdleCallback(fn, { timeout: ms });
@@ -589,7 +611,198 @@ export class ShopSheet implements OnDestroy {
 
   ngOnDestroy(): void {
     window.clearTimeout(this.swipeTimer);
+    if (this.tabRaf) cancelAnimationFrame(this.tabRaf);
+    this.tabsRo?.disconnect();
     this.idleCleanups.forEach((fn) => fn());
+  }
+
+  private setupTabMark(): void {
+    const row = this.tabsRow()?.nativeElement;
+    const host = this.tabMark()?.nativeElement;
+    if (!row || !host) return;
+    const w = Math.round(row.clientWidth);
+    const h = Math.round(row.clientHeight);
+    if (w <= 0 || h <= 0) return;
+    const key = `${w}x${h}`;
+    if (key === this.builtSize) return;
+    const btns = Array.from(row.querySelectorAll<HTMLElement>('.shop-tab'));
+    if (btns.length !== TABS.length) return;
+    const slots: TabSlotBox[] = btns.map((b) => ({
+      x: b.offsetLeft,
+      y: b.offsetTop,
+      w: b.offsetWidth,
+      h: b.offsetHeight,
+    }));
+    this.builtSize = key;
+    host.innerHTML = shopTabsSvg(w, h, slots, 17);
+    const svg = host.querySelector<SVGSVGElement>('svg');
+    if (!svg) return;
+    this.tabSvg = svg;
+    this.tabFills = Array.from(svg.querySelectorAll<SVGGElement>('.tab-fill'));
+    this.tabEdgeSets = Array.from(svg.querySelectorAll<SVGGElement>('.tab-edges')).map((g) =>
+      Array.from(g.querySelectorAll<SVGPathElement>('.tab-edge')),
+    );
+    const refs = Array.from(svg.querySelectorAll<SVGPathElement>('.tab-snake-ref'));
+    this.ranges1 = refs[0] ? this.measureRanges(refs[0], slots) : [];
+    this.ranges2 = refs[1] ? this.measureRanges(refs[1], slots) : this.ranges1;
+    this.snapMark(this.activeIndex());
+  }
+
+  private measureRanges(pathEl: SVGPathElement, slots: TabSlotBox[]): SnakeRange[] {
+    const total = pathEl.getTotalLength();
+    if (!total) return slots.map((_, i) => ({ u0: i * 340, u1: i * 340 + 320 }));
+    const N = 84;
+    const bandX = slots[0].x;
+    const rawX: number[] = [];
+    for (let k = 0; k <= N; k++) rawX.push(pathEl.getPointAtLength((total * k) / N).x);
+    const avgX = rawX.map((_, k) => {
+      let sum = 0;
+      let cnt = 0;
+      for (let j = Math.max(0, k - 2); j <= Math.min(N, k + 2); j++) {
+        sum += rawX[j];
+        cnt++;
+      }
+      return sum / cnt;
+    });
+    return slots.map((s, i) => {
+      const lx0 = s.x - bandX;
+      const lx1 = lx0 + s.w;
+      let k0 = 0;
+      if (i > 0) {
+        const idx = avgX.findIndex((x) => x >= lx0 + 12);
+        k0 = idx === -1 ? Math.round((N * i) / slots.length) : idx;
+      }
+      let k1 = N;
+      if (i < slots.length - 1) {
+        for (let k = N; k >= 0; k--) {
+          if (avgX[k] <= lx1 - 12) {
+            k1 = k;
+            break;
+          }
+        }
+      }
+      return { u0: (k0 / N) * 1000, u1: Math.max((k0 / N) * 1000 + 20, (k1 / N) * 1000) };
+    });
+  }
+
+  private applySnake(r1: SnakeRange, r2: SnakeRange): void {
+    this.live1 = r1;
+    this.live2 = r2;
+    const svg = this.tabSvg;
+    if (!svg) return;
+    svg.style.setProperty('--s1-len', Math.max(0, r1.u1 - r1.u0).toFixed(1));
+    svg.style.setProperty('--s1-off', (-r1.u0).toFixed(1));
+    svg.style.setProperty('--s2-len', Math.max(0, r2.u1 - r2.u0).toFixed(1));
+    svg.style.setProperty('--s2-off', (-r2.u0).toFixed(1));
+  }
+
+  private setSlotOutline(slot: number, mode: 'shown' | 'hidden' | 'erasing' | 'drawing', p = 1): void {
+    const fill = this.tabFills[slot];
+    const edges = this.tabEdgeSets[slot];
+    if (!edges) return;
+    if (mode === 'shown') {
+      if (fill) fill.style.opacity = '0.42';
+      edges.forEach((e) => {
+        e.style.strokeDasharray = '1 2';
+        e.style.strokeDashoffset = '0';
+        e.style.opacity = '0.88';
+      });
+      return;
+    }
+    if (mode === 'hidden') {
+      if (fill) fill.style.opacity = '0';
+      edges.forEach((e) => {
+        e.style.strokeDasharray = '1 2';
+        e.style.strokeDashoffset = '1';
+        e.style.opacity = '0';
+      });
+      return;
+    }
+    if (mode === 'erasing') {
+      if (fill) fill.style.opacity = (0.42 * (1 - p)).toFixed(3);
+      edges.forEach((e, idx) => {
+        const ep = clamp((p - idx * 0.1) / 0.7, 0, 1);
+        e.style.strokeDasharray = '1 2';
+        e.style.strokeDashoffset = (-ep).toFixed(3);
+        e.style.opacity = ep >= 0.99 ? '0' : '0.88';
+      });
+      return;
+    }
+    if (fill) fill.style.opacity = (0.42 * p).toFixed(3);
+    edges.forEach((e, idx) => {
+      const dp = clamp((p - idx * 0.1) / 0.7, 0, 1);
+      e.style.strokeDasharray = '1 2';
+      e.style.strokeDashoffset = (1 - dp).toFixed(3);
+      e.style.opacity = dp <= 0.01 ? '0' : '0.88';
+    });
+  }
+
+  private snapMark(idx: number): void {
+    const r1 = this.ranges1[idx];
+    const r2 = this.ranges2[idx];
+    if (r1 && r2) this.applySnake(r1, r2);
+    TABS.forEach((_, i) => this.setSlotOutline(i, i === idx ? 'shown' : 'hidden'));
+  }
+
+  private crawlMark(fromIdx: number, toIdx: number): void {
+    if (this.tabRaf) cancelAnimationFrame(this.tabRaf);
+    this.tabRaf = 0;
+    if (
+      !this.tabSvg ||
+      !this.ranges1[toIdx] ||
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    ) {
+      this.snapMark(toIdx);
+      return;
+    }
+
+    const start1 = { ...this.live1 };
+    const start2 = { ...this.live2 };
+    const end1 = this.ranges1[toIdx];
+    const end2 = this.ranges2[toIdx];
+    const forward = toIdx > fromIdx;
+    const t0 = performance.now();
+
+    TABS.forEach((_, i) => {
+      if (i !== fromIdx && i !== toIdx) this.setSlotOutline(i, 'hidden');
+    });
+
+    const tick = (now: number) => {
+      const p = clamp((now - t0) / this.tabMs, 0, 1);
+      // 1. Old tab outline erases early while fill fades
+      if (p < 0.28) {
+        this.setSlotOutline(fromIdx, 'erasing', easeOutCubic(clamp(p / 0.24, 0, 1)));
+      } else {
+        this.setSlotOutline(fromIdx, 'hidden');
+      }
+
+      // 2. Hatch snake extends head-first and retracts tail-behind toward destination
+      const q = clamp((p - 0.08) / 0.76, 0, 1);
+      const head = easeOutCubic(clamp(q * 1.22, 0, 1));
+      const tail = easeInOut(clamp((q - 0.18) / 0.82, 0, 1));
+      const k0 = forward ? tail : head;
+      const k1 = forward ? head : tail;
+      this.applySnake(
+        { u0: lerp(start1.u0, end1.u0, k0), u1: lerp(start1.u1, end1.u1, k1) },
+        { u0: lerp(start2.u0, end2.u0, k0), u1: lerp(start2.u1, end2.u1, k1) },
+      );
+
+      // 3. New tab outline draws onto the paper as the snake arrives
+      if (p > 0.72) {
+        this.setSlotOutline(toIdx, 'drawing', easeOutCubic(clamp((p - 0.72) / 0.28, 0, 1)));
+      } else {
+        this.setSlotOutline(toIdx, 'hidden');
+      }
+
+      if (p < 1) {
+        this.tabRaf = requestAnimationFrame(tick);
+      } else {
+        this.tabRaf = 0;
+        this.snapMark(toIdx);
+      }
+    };
+
+    this.tabRaf = requestAnimationFrame(tick);
   }
 
   protected f(key: Key, value: number): string {
@@ -620,16 +833,12 @@ export class ShopSheet implements OnDestroy {
     return keys.filter((k) => this.shop.item(k)?.owned).length;
   }
 
-  protected hover(e: PointerEvent, i: number): void {
-    if (e.pointerType !== 'mouse') return;
-    this.hoverTab.set(i);
-  }
-
   protected selectTab(tab: ShopCategory): void {
     const from = this.activeIndex();
     const to = TABS.findIndex((t) => t.key === tab);
     if (to === from) return;
     this.tg.haptic('light');
+    this.crawlMark(from, to);
     this.mounted.update((m) => (m[tab] ? m : { ...m, [tab]: true }));
     window.clearTimeout(this.swipeTimer);
     this.leaving.set(TABS[from].key);

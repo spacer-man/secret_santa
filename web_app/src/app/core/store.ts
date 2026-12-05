@@ -1,6 +1,6 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { CanActivateFn, Router } from '@angular/router';
-import { Api, Config, Delivery, Gift, Me, MyWish, Stats } from './api';
+import { Api, ApiError, Config, Delivery, Gift, Me, MyWish, Stats } from './api';
 import { Telegram } from './telegram';
 
 const REF_KEY = 'santa.ref';
@@ -86,8 +86,10 @@ export class Store {
     if (this.api.canAuth) {
       try {
         this.me.set(await this.api.me());
-      } catch {
+      } catch (err) {
         this.me.set(null);
+        // Transient network / 5xx errors must not bounce a signed-in user to /login
+        if (!(err instanceof ApiError && err.status === 401)) throw err;
       }
       if (this.registered()) {
         await this.refreshGift();

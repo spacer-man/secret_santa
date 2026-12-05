@@ -27,14 +27,17 @@ import { MascotGuide } from './components/mascot/mascot-guide';
           {{ themeIcon() }}
         </button>
         @if (store.registered() && !store.me()?.deleted) {
-          <a
+          <button
+            type="button"
             class="theme-toggle icon-btn pin-tag"
-            routerLink="/settings"
-            routerLinkActive="active"
+            [class.active]="currentRoute() === '/settings'"
+            [attr.aria-pressed]="currentRoute() === '/settings'"
             [attr.aria-label]="i18n.t('settings')"
             [title]="i18n.t('settings')"
-            >⚙</a
+            (click)="toggleSettings()"
           >
+            ⚙
+          </button>
         }
       </div>
       <router-outlet />
@@ -43,7 +46,9 @@ import { MascotGuide } from './components/mascot/mascot-guide';
         <span class="imprint-text">{{ i18n.t('appName') }} · {{ i18n.t('imprint') }}</span>
       </footer>
     </main>
-    <div #rollEl class="page-roll" aria-hidden="true"></div>
+    <div #rollEl class="page-roll paper-roll" aria-hidden="true">
+      <span class="paper-roll-core"></span>
+    </div>
 
     @if (showTabs()) {
       <nav class="tabs">
@@ -83,6 +88,7 @@ export class App {
   protected readonly theme = inject(Theme);
   protected readonly showTabs = signal(false);
   protected readonly currentRoute = signal('/');
+  private backRoute = '/';
   protected readonly themeIcon = computed(() =>
     this.theme.mode() === 'auto' ? '◐' : this.theme.mode() === 'light' ? '☀' : '☾',
   );
@@ -109,6 +115,7 @@ export class App {
     this.router.events.pipe(filter((e) => e instanceof NavigationEnd)).subscribe((e) => {
       const path = (e as NavigationEnd).urlAfterRedirects.split(/[?#]/)[0];
       this.currentRoute.set(path);
+      if (path !== '/settings') this.backRoute = path || '/';
       this.showTabs.set(
         !this.store.me()?.deleted &&
           (!['/login', '/register', '/deleted'].includes(path) || this.store.registered()),
@@ -120,5 +127,10 @@ export class App {
 
     // Deep link from the bot: t.me/<bot>/<app>?startapp=inbox
     if (this.tg.startParam === 'inbox') this.router.navigateByUrl('/inbox');
+  }
+
+  protected toggleSettings(): void {
+    const target = this.currentRoute() === '/settings' ? this.backRoute : '/settings';
+    void this.router.navigateByUrl(target);
   }
 }

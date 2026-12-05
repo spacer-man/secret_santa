@@ -1,4 +1,4 @@
-import { Component, computed, inject, signal, viewChild } from '@angular/core';
+import { Component, ElementRef, computed, inject, signal, viewChild } from '@angular/core';
 import { KeyValuePipe } from '@angular/common';
 import { Router } from '@angular/router';
 import { Api, MandarinTx, MyWish, TreeBall, TreeData } from '../../core/api';
@@ -13,7 +13,7 @@ import { LIGHT_SKINS } from '../tree3d/skins';
 import { ShopSheet } from './shop-sheet';
 import { DebugPanel } from './debug-panel';
 import { SceneSwitch } from '../../core/scene-switch';
-import { PageRoll } from '../../core/page-roll';
+import { PageRoll, PaperRollDirective } from '../../core/page-roll';
 import { City, DAYTIME_MODES, Daytime, DaytimeMode, PHASE_ICONS, Place } from '../../core/daytime';
 
 const SEEN_KEY = 'santa.tree.seen';
@@ -61,7 +61,7 @@ function readSeen(): Record<string, string> | null {
 /** The tree with its HUD: mandarins, festive level, ball/star/wallet sheets */
 @Component({
   selector: 'tree-panel',
-  imports: [Tree3d, BallArt, BallDefs, KeyValuePipe, ShopSheet, DebugPanel],
+  imports: [Tree3d, BallArt, BallDefs, KeyValuePipe, ShopSheet, DebugPanel, PaperRollDirective],
   template: `
     @if (tree(); as t) {
       <section class="tree-card">
@@ -171,6 +171,7 @@ function readSeen(): Record<string, string> | null {
 
     @if (sheet(); as s) {
       <div
+        #sheetBackdrop
         class="sheet-backdrop"
         [class.clear]="s.kind === 'lights'"
         tabindex="-1"
@@ -178,9 +179,13 @@ function readSeen(): Record<string, string> | null {
         (keydown.escape)="closeSheet()"
       ></div>
       <div
+        #sheetEl
         class="sheet"
         [class.compact]="s.kind === 'lights'"
         [class.tall]="s.kind === 'shop'"
+        paperRoll
+        [paperRollBackdrop]="sheetBackdrop"
+        [paperRollOvershoot]="s.kind === 'shop' ? 0 : 20"
         role="dialog"
       >
         @switch (s.kind) {
@@ -479,11 +484,16 @@ function readSeen(): Record<string, string> | null {
             }
           }
         }
-        <button class="btn btn-secondary wide" (click)="closeSheet()">{{ i18n.t('close') }}</button>
+        @if (s.kind !== 'shop') {
+          <button class="btn btn-secondary wide" (click)="closeSheet()">
+            {{ i18n.t('close') }}
+          </button>
+        }
       </div>
       @if (s.kind === 'shop') {
         <button
           class="theme-toggle icon-btn pin-tag sheet-close-pin"
+          [class.closing]="sheetClosing()"
           (click)="closeSheet()"
           [attr.aria-label]="i18n.t('close')"
           [title]="i18n.t('close')"
@@ -505,6 +515,9 @@ export class TreePanel {
   protected readonly newHung = signal<string[]>([]);
   protected readonly newLit = signal<string[]>([]);
   protected readonly sheet = signal<Sheet>(null);
+  protected readonly sheetClosing = signal(false);
+  private readonly sheetEl = viewChild<ElementRef<HTMLElement>>('sheetEl');
+  private readonly sheetBackdrop = viewChild<ElementRef<HTMLElement>>('sheetBackdrop');
   /** Development only: the server allows the debug panel (admins with DEBUG_TOOLS=1) */
   protected readonly debugTools = computed(() => !!this.store.me()?.debug);
   private readonly sceneSwitch = inject(SceneSwitch);
@@ -795,18 +808,31 @@ export class TreePanel {
    * the sheet (the cabin lights) closed at once. That click is not the user's.
    */
   private openSheet(sheet: NonNullable<Sheet>): void {
+    this.sheetClosing.set(false);
     this.sheetOpenedAt = performance.now();
     this.sheet.set(sheet);
   }
 
   protected backdropClick(): void {
     if (performance.now() - this.sheetOpenedAt < 450) return;
-    this.closeSheet();
+    void this.closeSheet();
   }
 
-  closeSheet(): void {
-    if (this.sheet()?.kind === 'lights') this.scene3d()?.clearFocus();
-    this.sheet.set(null);
+  async closeSheet(): Promise<void> {
+    if (!this.sheet() || this.sheetClosing()) return;
+    this.sheetClosing.set(true);
+    try {
+      const s = this.sheet();
+      await this.pageRoll.closeElement(
+        this.sheetEl()?.nativeElement,
+        this.sheetBackdrop()?.nativeElement,
+        s?.kind === 'shop' ? 0 : 20,
+      );
+      if (this.sheet()?.kind === 'lights') this.scene3d()?.clearFocus();
+      this.sheet.set(null);
+    } finally {
+      this.sheetClosing.set(false);
+    }
   }
 
   private lack(price: number): number {
@@ -896,7 +922,7 @@ export class TreePanel {
     this.preview.set(null);
     this.cornerFocused.set(false);
     this.decorMode.set(true);
-    this.sheet.set(null);
+    void this.closeSheet();
   }
 
   /** From a corner back to the view of the whole yard (the decorate mode stays on) */
@@ -956,14 +982,14 @@ export class TreePanel {
     if (occupied) return this.padPlace(pad, item);
     this.tg.haptic('light');
     this.preview.set({ item, pad });
-    this.sheet.set(null);
+    void this.closeSheet();
   }
 
   async padPlace(pad: number, item: string): Promise<void> {
     if (!(await this.shop.place(item, pad))) return;
     await this.load();
     this.store.showToast(this.i18n.t('placedToast'));
-    this.leavePad();
+    void this.leavePad();
   }
 
   /** Takes off the copy of the figure standing on this place */
@@ -971,11 +997,11 @@ export class TreePanel {
     if (!(await this.shop.place(item, null, pad))) return;
     await this.load();
     this.store.showToast(this.i18n.t('removedToast'));
-    this.leavePad();
+    void this.leavePad();
   }
 
-  private leavePad(): void {
-    this.sheet.set(null);
+  private async leavePad(): Promise<void> {
+    await this.closeSheet();
     if (!this.decorMode()) this.scene3d()?.clearFocus();
   }
 

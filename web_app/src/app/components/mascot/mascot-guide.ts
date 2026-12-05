@@ -1,9 +1,21 @@
-import { Component, DestroyRef, computed, effect, inject, input, signal, untracked } from '@angular/core';
+import {
+  Component,
+  DestroyRef,
+  ElementRef,
+  computed,
+  effect,
+  inject,
+  input,
+  signal,
+  untracked,
+  viewChild,
+} from '@angular/core';
 import { Router } from '@angular/router';
 import { I18n } from '../../core/i18n';
 import { Install } from '../../core/install';
 import { Mascot, Topic } from '../../core/mascot';
 import { markRulesSeen, rulesSeen } from '../../core/onboarding';
+import { PageRoll, PaperRollDirective } from '../../core/page-roll';
 import { Store } from '../../core/store';
 import { IosSteps } from '../ios-steps';
 import { MascotArt } from './mascot-art';
@@ -19,17 +31,26 @@ const TYPE_MS = 22;
  */
 @Component({
   selector: 'mascot-guide',
-  imports: [MascotArt, MascotSheet, IosSteps],
+  imports: [MascotArt, MascotSheet, IosSteps, PaperRollDirective],
   template: `
     @if (active()) {
       @if (showRulesModal()) {
         <div
+          #rulesBackdrop
           class="sheet-backdrop mascot-backdrop"
           tabindex="-1"
           (click)="dismissRulesLater()"
           (keydown.escape)="dismissRulesLater()"
         ></div>
-        <section class="mascot-modal" role="dialog" [attr.aria-label]="mascot.name()">
+        <section
+          #rulesCard
+          class="mascot-modal"
+          paperRoll
+          [paperRollBackdrop]="rulesBackdrop"
+          [paperRollOvershoot]="22"
+          role="dialog"
+          [attr.aria-label]="mascot.name()"
+        >
           <div class="mascot-modal-head">
             <mascot-art
               [hero]="mascot.hero()"
@@ -54,7 +75,14 @@ const TYPE_MS = 22;
         </section>
       } @else if (!mascot.hidden()) {
         @if (showInstallToast()) {
-          <section class="mascot-toast-card" role="region" [attr.aria-label]="i18n.t('installTitle')">
+          <section
+            #toastCard
+            class="mascot-toast-card"
+            paperRoll
+            [paperRollOvershoot]="22"
+            role="region"
+            [attr.aria-label]="i18n.t('installTitle')"
+          >
             <div class="mascot-toast-row">
               <div class="mascot-toast-art">
                 <mascot-art [hero]="mascot.hero()" [mood]="mascot.mood()" [talking]="typing()" />
@@ -64,7 +92,7 @@ const TYPE_MS = 22;
                   <span class="mascot-name">{{ mascot.name() }}</span>
                   <button
                     class="mascot-close"
-                    (click)="installHidden.set(true)"
+                    (click)="closeInstall()"
                     [attr.aria-label]="i18n.t('close')"
                   >
                     ✕
@@ -100,7 +128,14 @@ const TYPE_MS = 22;
             </div>
           </section>
         } @else if (bubbleOpen()) {
-          <section class="mascot-toast-card" role="dialog" [attr.aria-label]="mascot.name()">
+          <section
+            #toastCard
+            class="mascot-toast-card"
+            paperRoll
+            [paperRollOvershoot]="22"
+            role="dialog"
+            [attr.aria-label]="mascot.name()"
+          >
             <div class="mascot-toast-row">
               <button
                 class="mascot-toast-art btn-reset"
@@ -114,7 +149,7 @@ const TYPE_MS = 22;
                   <span class="mascot-name">{{ mascot.name() }}</span>
                   <button
                     class="mascot-close"
-                    (click)="bubbleOpen.set(false)"
+                    (click)="closeBubble()"
                     [attr.aria-label]="i18n.t('close')"
                   >
                     ✕
@@ -165,6 +200,12 @@ export class MascotGuide {
   protected readonly install = inject(Install);
   private readonly store = inject(Store);
   private readonly router = inject(Router);
+  private readonly pageRoll = inject(PageRoll);
+
+  private readonly rulesCard = viewChild<ElementRef<HTMLElement>>('rulesCard');
+  private readonly rulesBackdrop = viewChild<ElementRef<HTMLElement>>('rulesBackdrop');
+  private readonly toastCard = viewChild<ElementRef<HTMLElement>>('toastCard');
+  private closing = false;
 
   readonly route = input('/');
   readonly active = input(false);
@@ -233,27 +274,36 @@ export class MascotGuide {
     this.show(this.mascot.say(more));
   }
 
-  protected openSheet(): void {
+  protected async openSheet(): Promise<void> {
+    if (this.closing) return;
+    await this.closeCard();
     this.bubbleOpen.set(false);
     this.mascot.sheetOpen.set(true);
   }
 
-  protected hideGuide(): void {
+  protected async closeBubble(): Promise<void> {
+    if (this.closing) return;
+    await this.closeCard();
+    this.bubbleOpen.set(false);
+  }
+
+  protected async hideGuide(): Promise<void> {
+    if (this.closing) return;
+    await this.closeCard();
     this.bubbleOpen.set(false);
     this.installHidden.set(true);
     this.mascot.setHidden(true);
     this.store.showToast(this.i18n.dict.mascot.guideHiddenToast);
   }
 
-  protected openRules(): void {
-    markRulesSeen();
-    this.rulesDismissed.set(true);
+  protected async openRules(): Promise<void> {
+    if (this.closing) return;
+    await this.closeRulesCard();
     void this.router.navigateByUrl('/rules');
   }
 
   protected dismissRulesLater(): void {
-    markRulesSeen();
-    this.rulesDismissed.set(true);
+    void this.closeRulesCard();
   }
 
   protected runInstall(): void {
@@ -261,9 +311,43 @@ export class MascotGuide {
     else void this.install.install();
   }
 
-  protected dismissInstall(): void {
+  protected async closeInstall(): Promise<void> {
+    if (this.closing) return;
+    await this.closeCard();
+    this.installHidden.set(true);
+  }
+
+  protected async dismissInstall(): Promise<void> {
+    if (this.closing) return;
+    await this.closeCard();
     this.iosSteps.set(false);
     this.install.dismiss();
+  }
+
+  private async closeRulesCard(): Promise<void> {
+    if (this.closing) return;
+    this.closing = true;
+    try {
+      await this.pageRoll.closeElement(
+        this.rulesCard()?.nativeElement,
+        this.rulesBackdrop()?.nativeElement,
+        22,
+      );
+      markRulesSeen();
+      this.rulesDismissed.set(true);
+    } finally {
+      this.closing = false;
+    }
+  }
+
+  private async closeCard(): Promise<void> {
+    if (this.closing) return;
+    this.closing = true;
+    try {
+      await this.pageRoll.closeElement(this.toastCard()?.nativeElement, null, 22);
+    } finally {
+      this.closing = false;
+    }
   }
 
   private show(text: string): void {

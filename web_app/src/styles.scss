@@ -880,7 +880,7 @@ blockquote {
   inset: 0;
   z-index: 30;
   background: rgba(0, 0, 0, 0.55);
-  animation: fade 0.2s ease-out;
+  transition: opacity 0.22s ease;
 }
 .sheet {
   position: fixed;
@@ -905,7 +905,6 @@ blockquote {
   flex-direction: column;
   gap: 0.6rem;
   text-align: center;
-  animation: sheet-up 0.28s cubic-bezier(0.2, 0.9, 0.3, 1);
 }
 .sheet h2,
 .sheet h3 {
@@ -1193,11 +1192,6 @@ blockquote {
 .hud-actions .mandarin-chip {
   min-height: 2.4rem;
 }
-@keyframes sheet-full-up {
-  from {
-    transform: translateY(100%);
-  }
-}
 .sheet.tall {
   top: 0;
   bottom: 0;
@@ -1210,7 +1204,6 @@ blockquote {
   transform: none;
   padding-top: max(1rem, env(safe-area-inset-top));
   -webkit-overflow-scrolling: touch;
-  animation: sheet-full-up 0.24s cubic-bezier(0.2, 0.9, 0.3, 1);
 }
 .earn b.neg {
   color: var(--second-text-color);
@@ -3079,19 +3072,12 @@ svg.hm-field {
   align-items: center;
   gap: 0.55rem;
   text-align: center;
-  animation: mascot-pop 0.22s cubic-bezier(0.2, 0.9, 0.3, 1);
 }
 .mascot-modal:where(.hm-ready) {
   border-color: transparent;
 }
 .mascot-modal > svg.hm {
   --hm: var(--stamp);
-}
-@keyframes mascot-pop {
-  from {
-    opacity: 0;
-    transform: translate(-50%, -46%) scale(0.94);
-  }
 }
 .mascot-modal-head mascot-art {
   display: block;
@@ -3129,19 +3115,12 @@ svg.hm-field {
   display: flex;
   flex-direction: column;
   gap: 0.55rem;
-  animation: mascot-slide-up 0.24s cubic-bezier(0.2, 0.9, 0.3, 1);
 }
 .mascot-toast-card:where(.hm-ready) {
   border-color: transparent;
 }
 .mascot-toast-card > svg.hm {
   --hm: var(--ink-2);
-}
-@keyframes mascot-slide-up {
-  from {
-    opacity: 0;
-    transform: translate(-50%, 14px);
-  }
 }
 .mascot-toast-row {
   display: flex;
@@ -3332,8 +3311,13 @@ svg.hm.hm-free {
   position: fixed;
   top: max(0.85rem, env(safe-area-inset-top));
   right: max(0.85rem, calc(50% - 17.15rem));
-  z-index: 32;
+  z-index: 33;
   transform: rotate(2deg);
+  transition: opacity 0.14s ease, transform 0.14s ease;
+}
+.sheet-close-pin.closing {
+  opacity: 0;
+  pointer-events: none;
 }
 .sheet-close-pin > svg.hm {
   --hm: var(--ink);
@@ -3371,48 +3355,81 @@ svg.hm.hm-free {
   --hm: var(--stamp);
 }
 
-/* Rolled paper scroll edge shown when switching sections */
-.page-roll {
+/* Rolled paper scroll edge shown when opening/closing sections, sheets and dialogs */
+.paper-roll {
   position: fixed;
   z-index: 9;
   top: 0;
-  left: 50%;
-  width: min(36rem, 100%);
-  height: 1.35rem;
+  left: 0;
+  height: 1.55rem;
   opacity: 0;
   pointer-events: none;
-  transform: translate3d(-50%, 0, 0);
   transform-origin: 50% 0%;
-  border-radius: 0.55rem;
-  border: 1px solid var(--rule);
-  background: linear-gradient(
-    180deg,
-    var(--paper-3) 0%,
-    color-mix(in srgb, var(--paper) 55%, #fff 45%) 28%,
-    var(--paper) 58%,
-    var(--paper-2) 82%,
-    var(--paper-3) 100%
-  );
-  box-shadow:
-    0 6px 16px rgba(0, 0, 0, 0.28),
-    0 -2px 6px rgba(0, 0, 0, 0.12),
-    inset 0 2px 3px rgba(255, 255, 255, 0.45),
-    inset 0 -3px 5px rgba(0, 0, 0, 0.14);
+  filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.28)) drop-shadow(0 -1px 3px rgba(0, 0, 0, 0.12));
+}
+.page-roll {
+  left: 50%;
+  width: min(36rem, 100%);
+  transform: translate3d(-50%, 0, 0);
 }
 @media (min-width: 37rem) {
   .page-roll {
     width: min(36rem, calc(100% - 0.9rem));
   }
 }
-:root[data-theme='dark'] .page-roll {
-  background: linear-gradient(180deg, #14161c 0%, var(--paper-3) 30%, var(--paper-2) 62%, #16181f 100%);
+:root[data-theme='dark'] .paper-roll {
+  filter: drop-shadow(0 7px 12px rgba(0, 0, 0, 0.55)) drop-shadow(0 -1px 4px rgba(0, 0, 0, 0.28));
+}
+.paper-roll-core {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-top: 1px solid var(--rule);
+  border-bottom: 1px solid var(--rule);
+  background-image:
+    var(--paper-grain, none),
+    var(--paper-grain, none),
+    linear-gradient(
+      180deg,
+      var(--paper-3) 0%,
+      color-mix(in srgb, var(--paper) 55%, #fff 45%) 28%,
+      var(--paper) 58%,
+      var(--paper-2) 82%,
+      var(--paper-3) 100%
+    );
+  background-size: 128px 128px, 76px 76px, 100% 100%;
+  background-position: 0 0, 29px 13px, 0 0;
+  background-repeat: repeat, repeat, no-repeat;
   box-shadow:
-    0 7px 18px rgba(0, 0, 0, 0.55),
+    inset 0 2px 3px rgba(255, 255, 255, 0.45),
+    inset 0 -3px 5px rgba(0, 0, 0, 0.14);
+  clip-path: polygon(
+    5px 0%,
+    calc(100% - 3px) 0%,
+    calc(100% - 1px) 18%,
+    calc(100% - 6px) 36%,
+    100% 56%,
+    calc(100% - 5px) 78%,
+    calc(100% - 2px) 100%,
+    2px 100%,
+    6px 80%,
+    0px 58%,
+    5px 38%,
+    1px 18%
+  );
+}
+:root[data-theme='dark'] .paper-roll-core {
+  background-image:
+    var(--paper-grain, none),
+    var(--paper-grain, none),
+    linear-gradient(180deg, #161921 0%, #3d4252 28%, #2b2f3b 62%, #171a22 100%);
+  box-shadow:
     inset 0 2px 3px rgba(255, 255, 255, 0.08),
     inset 0 -3px 5px rgba(0, 0, 0, 0.45);
 }
-.page-roll::before,
-.page-roll::after {
+.paper-roll-core::before,
+.paper-roll-core::after {
   content: '';
   position: absolute;
   top: 2px;
@@ -3422,11 +3439,11 @@ svg.hm.hm-free {
   border: 1px solid var(--rule-soft);
   background: radial-gradient(circle, var(--ink-2) 22%, var(--paper-3) 26%, var(--paper) 75%);
 }
-.page-roll::before {
-  left: 3px;
+.paper-roll-core::before {
+  left: 7px;
 }
-.page-roll::after {
-  right: 3px;
+.paper-roll-core::after {
+  right: 7px;
 }
 .identities {
   list-style: none;

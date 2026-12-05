@@ -1258,14 +1258,14 @@ export class Handmade {
     });
     document.fonts?.ready.then(() => this.redrawBatch(Array.from(this.drawings.keys()), true));
     this.scan();
-    // Build the pencil-grain and paper-grain masks lazily after first paint so initial UI renders at once
+    paperGrain();
+    // Build the heavier pencil-grain masks lazily after first paint so initial UI renders at once
     const buildGrain = () => {
       const tooth = toothField(160);
       toothMask('--hm-grain', tooth, 0.3);
       toothMask('--hm-grain-soft', tooth, 0.72);
       toothMask('--m-grain', tooth, 0.56);
       toothMask('--m-grain-dark', tooth, 0.76);
-      paperGrain();
     };
     if (typeof requestIdleCallback === 'function') requestIdleCallback(buildGrain, { timeout: 450 });
     else setTimeout(buildGrain, 120);

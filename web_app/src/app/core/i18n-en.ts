@@ -277,6 +277,18 @@ export const en: Dict = {
     done: 'Done',
     tapHint: 'tap the bubble for another tip, tap me for another character',
     chooseHint: 'tap me to choose who I should be',
+    rulesLaterHint:
+      'If you want to read them later, “How to play?” is always right under “Write a greeting” on the home screen.',
+    readNow: '📜 Read rules',
+    readLater: 'Got it, read later',
+    hideGuide: 'Hide',
+    showGuide: 'Santa guide',
+    guideHint: 'Floats over the screen to share tips and news',
+    guideShown: 'Shown',
+    guideHidden: 'Hidden',
+    guideHiddenToast: 'Guide hidden — bring them back in Settings ⚙️',
+    changeLook: 'Look',
+    moreTip: 'Next tip',
   },
   // Navigation
   navHome: 'Home',

@@ -36,7 +36,7 @@ type Kind =
 
 /** What is drawn where. Colours come from CSS (`--hm`, see styles.scss) */
 const RULES: [selector: string, kind: Kind][] = [
-  ['.festive, .gift-card, .letter-stamp', 'stamp'],
+  ['.festive, .gift-card, .letter-stamp, .mascot-modal, .mascot-toast-card', 'stamp'],
   // Filled buttons and marks: pencil hatching
   ['.btn-primary, .card-btn.price, .card-btn.primary, .shop-tab-mark, .toast', 'ink-block'],
   // Dashed-looking secondary actions: one light line
@@ -71,7 +71,7 @@ const RULES: [selector: string, kind: Kind][] = [
   ['.select, .textarea, .input', 'field'],
   // Buttons over the scene: paper tags stuck onto the illustration
   ['.mandarin-chip, .decor-btn', 'tag'],
-  ['.snow-btn, .zoom button', 'tag-round'],
+  ['.snow-btn, .zoom button, .mascot-fab', 'tag-round'],
 ];
 const SELECTOR = RULES.map(([s]) => s).join(', ');
 const kindOf = (el: Element): Kind | undefined => RULES.find(([s]) => el.matches(s))?.[1];
@@ -1084,11 +1084,10 @@ function scribble(w: number, h: number, round: boolean, seed: number): string[] 
 const CALM = !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 /** A real pointer (mouse): only then is there a hover to answer (a phone has none) */
 const HOVER = !!window.matchMedia?.('(hover: hover) and (pointer: fine)').matches;
-const COARSE = !!window.matchMedia?.('(pointer: coarse)').matches;
 
 /** Elements that answer to the pointer */
 const BUTTONS =
-  '.btn-primary, .btn-secondary, .btn-ghost, .card-btn, .snow-mode, .reaction, .pattern-btn, .theme-toggle, .mandarin-chip, .decor-btn, .snow-btn, .zoom button';
+  '.btn-primary, .btn-secondary, .btn-ghost, .card-btn, .snow-mode, .reaction, .pattern-btn, .theme-toggle, .mandarin-chip, .decor-btn, .snow-btn, .zoom button, .mascot-fab';
 
 /** Buttons inside these answer with the redraw only, without the pencil outline */
 const QUIET = 'shop-sheet';
@@ -1253,19 +1252,6 @@ export class Handmade {
   private queued = false;
 
   start(): void {
-    // Texture of pencil on paper: 160px tile fits `mask-size: 160px` and builds 4x faster on phones.
-    // On coarse touch screens CSS masks are disabled for scroll tile performance, keeping only the mascot tooth.
-    const tooth = toothField(160);
-    if (!COARSE) {
-      // Rough for lines, light for hatching (the text on a button must stay readable)
-      toothMask('--hm-grain', tooth, 0.3);
-      toothMask('--hm-grain-soft', tooth, 0.72);
-    }
-    // The mascot; on the dark sheet the dark paper shows through the pits of his white
-    // beard as dirt, so there the tooth is shallower
-    toothMask('--m-grain', tooth, 0.56);
-    toothMask('--m-grain-dark', tooth, 0.76);
-    paperGrain();
     this.listen();
     // Changes inside drawings or ticking countdown digits never move drawn shapes around:
     // ignore SVG mutations and characterData outside titles (ResizeObserver handles box changes)
@@ -1303,6 +1289,17 @@ export class Handmade {
     });
     document.fonts?.ready.then(() => this.redrawBatch(Array.from(this.drawings.keys()), true));
     this.scan();
+    // Build the pencil-grain and paper-grain masks lazily after first paint so initial UI renders at once
+    const buildGrain = () => {
+      const tooth = toothField(160);
+      toothMask('--hm-grain', tooth, 0.3);
+      toothMask('--hm-grain-soft', tooth, 0.72);
+      toothMask('--m-grain', tooth, 0.56);
+      toothMask('--m-grain-dark', tooth, 0.76);
+      paperGrain();
+    };
+    if (typeof requestIdleCallback === 'function') requestIdleCallback(buildGrain, { timeout: 450 });
+    else setTimeout(buildGrain, 120);
   }
 
   private schedule(): void {

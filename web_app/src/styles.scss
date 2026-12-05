@@ -1265,14 +1265,22 @@ h3,
 
 /* The sheet itself, with a thin printed frame */
 .page {
-  width: min(36rem, calc(100% - 0.9rem));
-  margin: 0.45rem auto;
-  padding: max(1.1rem, env(safe-area-inset-top)) 1rem 1.2rem;
+  width: min(36rem, 100%);
+  margin: 0 auto;
+  padding: max(0.9rem, env(safe-area-inset-top)) 0.85rem 1.2rem;
   color: var(--ink);
   box-shadow:
     0 1px 0 rgba(255, 255, 255, 0.25) inset,
     0 3px 16px rgba(0, 0, 0, 0.35);
-  border-radius: 2px;
+  border-radius: 0;
+}
+@media (min-width: 37rem) {
+  .page {
+    width: min(36rem, calc(100% - 0.9rem));
+    margin: 0.45rem auto;
+    padding: max(1.1rem, env(safe-area-inset-top)) 1rem 1.2rem;
+    border-radius: 2px;
+  }
 }
 .page::before {
   content: '';
@@ -1521,12 +1529,17 @@ blockquote {
 
 /* Bottom bar: a strip of the same paper under a printed rule */
 .tabs {
-  width: min(36rem, calc(100% - 0.9rem));
+  width: min(36rem, 100%);
   overflow-x: clip;
   border-top: 2px solid var(--rule);
   box-shadow: 0 -3px 14px rgba(0, 0, 0, 0.25);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
+}
+@media (min-width: 37rem) {
+  .tabs {
+    width: min(36rem, calc(100% - 0.9rem));
+  }
 }
 .tabs a {
   font-family: var(--slab);
@@ -1668,6 +1681,7 @@ svg.hm {
   fill: none;
   stroke: var(--hm);
   stroke-linecap: round;
+  stroke-linejoin: round;
 }
 .hm-dark {
   --hm: var(--hm-dark, var(--ink));
@@ -1676,6 +1690,8 @@ svg.hm {
   fill: none;
   stroke: var(--hm);
   stroke-width: 1.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 .hm-shade {
   fill: color-mix(in srgb, var(--hm) 55%, #000);
@@ -1858,8 +1874,8 @@ svg.hm {
   --hm: var(--stamp);
 }
 
-/* Grain of the pencil: tiled masks made by core/handmade.ts (strong on fills/washes, weak on hatching).
-   Thin lines, borders and the tall page frame skip mask passes to avoid GPU tile checkerboarding on scroll. */
+/* Grain of the pencil: tiled masks loaded lazily by core/handmade.ts (strong on lines, weak on hatching).
+   Only the tall scrolling page frame and picture/tag wrappers skip CSS mask passes for smooth scrolling. */
 svg.hm {
   -webkit-mask-image: var(--hm-grain);
   mask-image: var(--hm-grain);
@@ -1874,31 +1890,15 @@ svg.hm-note {
   -webkit-mask-image: var(--hm-grain-soft);
   mask-image: var(--hm-grain-soft);
 }
-/* No grain on the frame over the animated scene, paper tags, full-page sheet frame or thin rules */
+/* No grain on the tall page sheet backdrop, frame over the animated scene, or paper tags */
 svg.hm-picture,
 svg.hm-tag,
 svg.hm-tag-round,
-svg.hm-sheet-frame,
-svg.hm-card,
-svg.hm-light,
-svg.hm-rule,
-svg.hm-top-rule,
-svg.hm-title,
-svg.hm-underline,
-svg.hm-bar-track,
-svg.hm-stamp,
-svg.hm-field {
+svg.hm-sheet-frame {
   -webkit-mask-image: none;
   mask-image: none;
 }
-/* On touch screens skip CSS masks and blurred drop-shadows on scrolling SVGs/images so Android/Telegram
-   WebView does not drop or block-rasterize tiles during fast scrolling */
 @media (pointer: coarse) {
-  svg.hm,
-  svg.hm-outline {
-    -webkit-mask-image: none !important;
-    mask-image: none !important;
-  }
   .sheet-figure {
     filter: none;
   }
@@ -1924,7 +1924,7 @@ svg.hm-outline path {
   stroke: var(--ink);
   /* A thick soft pencil: the width is set per button by handmade.ts. Each piece is half-transparent
      and has flat ends: where the pencil passes twice, the line is darker */
-  stroke-linecap: butt;
+  stroke-linecap: round;
   stroke-linejoin: round;
   opacity: 0.52;
   stroke-dasharray: 1;
@@ -1948,7 +1948,7 @@ svg.hm-outline.hm-leaving path {
 /* Hatching is one zigzag line in pieces; on a redraw (hover, press) it is drawn piece after piece
    (--i: number of the piece, --each: time per piece), the old drawing fades away under it */
 .hm-seq {
-  stroke-linecap: butt;
+  stroke-linecap: round;
   stroke-linejoin: round;
 }
 svg.hm-anim .hm-v .hm-seq {
@@ -1962,6 +1962,7 @@ svg.hm-anim .hm-v .hm-seq {
   stroke: var(--hm);
   stroke-width: 0.9px;
   stroke-opacity: 0.32;
+  stroke-linecap: round;
   stroke-linejoin: round;
 }
 /* The round ends of a hatching line appear when its piece is drawn */
@@ -2018,7 +2019,7 @@ svg.hm.hm-press {
 .hm-ring {
   fill: none;
   stroke: var(--stamp);
-  stroke-linecap: butt;
+  stroke-linecap: round;
   stroke-linejoin: round;
   opacity: 0.55;
 }
@@ -2976,6 +2977,176 @@ svg.hm-field {
 .mascot-opt small {
   color: var(--ink-2);
   font-size: 0.78rem;
+}
+
+/* Single floating mascot guide over the app */
+.mascot-fab {
+  position: fixed;
+  z-index: 12;
+  right: 0.7rem;
+  bottom: calc(4.8rem + env(safe-area-inset-bottom));
+  width: 3.7rem;
+  height: 3.7rem;
+  padding: 0.25rem;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--paper);
+  border: 1.5px solid var(--rule);
+  cursor: pointer;
+  filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.38));
+  transform: rotate(-3deg);
+}
+.mascot-fab:where(.hm-ready) {
+  background: none;
+  border: none;
+  border-radius: 0;
+}
+.mascot-fab mascot-art {
+  display: block;
+  width: 100%;
+}
+.mascot-backdrop {
+  z-index: 34;
+}
+.mascot-modal {
+  position: fixed;
+  z-index: 35;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(24rem, calc(100% - 1.6rem));
+  padding: 1.2rem 1.1rem;
+  background-color: var(--paper);
+  background-image: var(--paper-grain, none);
+  background-size: 128px 128px;
+  color: var(--ink);
+  border: 1.5px solid var(--stamp);
+  border-radius: 3px;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.55rem;
+  text-align: center;
+  animation: mascot-pop 0.22s cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+.mascot-modal:where(.hm-ready) {
+  border-color: transparent;
+}
+.mascot-modal > svg.hm {
+  --hm: var(--stamp);
+}
+@keyframes mascot-pop {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -46%) scale(0.94);
+  }
+}
+.mascot-modal-head mascot-art {
+  display: block;
+  width: 6.2rem;
+}
+.mascot-modal-text {
+  margin: 0;
+  font-size: 1rem;
+}
+.mascot-modal-hint {
+  margin: 0 0 0.2rem;
+}
+.mascot-modal-actions {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  margin-top: 0.2rem;
+}
+.mascot-toast-card {
+  position: fixed;
+  z-index: 15;
+  left: 50%;
+  bottom: calc(4.8rem + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  width: min(34.5rem, calc(100% - 1.2rem));
+  padding: 0.85rem 0.95rem;
+  background-color: var(--paper);
+  background-image: var(--paper-grain, none);
+  background-size: 128px 128px;
+  color: var(--ink);
+  border: 1.5px solid var(--rule);
+  border-radius: 3px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.36);
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  animation: mascot-slide-up 0.24s cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+.mascot-toast-card:where(.hm-ready) {
+  border-color: transparent;
+}
+.mascot-toast-card > svg.hm {
+  --hm: var(--ink-2);
+}
+@keyframes mascot-slide-up {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 14px);
+  }
+}
+.mascot-toast-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+}
+.mascot-toast-art {
+  flex: none;
+  width: 3.6rem;
+}
+.btn-reset {
+  padding: 0;
+  border: none;
+  background: none;
+  cursor: pointer;
+}
+.mascot-toast-art mascot-art {
+  display: block;
+  width: 100%;
+}
+.mascot-toast-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.mascot-toast-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.mascot-close {
+  border: none;
+  background: none;
+  color: var(--ink-2);
+  font-size: 1rem;
+  line-height: 1;
+  padding: 0.15rem 0.3rem;
+  cursor: pointer;
+}
+.mascot-toast-text {
+  margin: 0;
+  font-size: 0.95rem;
+}
+.mascot-toast-actions .btn,
+.mascot-guide-actions .btn {
+  padding: 0.5rem 0.85rem;
+  font-size: 0.86rem;
+}
+.mascot-guide-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
 }
 
 /* Loading screen of the scene (tree3d/tree-3d.ts): chalk doodles on the night */

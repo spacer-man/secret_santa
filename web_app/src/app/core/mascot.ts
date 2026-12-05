@@ -11,6 +11,7 @@ export const HEROES: Hero[] = ['moroz', 'santa'];
 export const MOODS: Mood[] = ['classic', 'jolly', 'fairy', 'grumpy'];
 
 const KEY = 'santa.mascot';
+const HIDDEN_KEY = 'santa.mascot.hidden';
 
 interface Saved {
   hero: Hero;
@@ -32,6 +33,10 @@ export class Mascot {
   readonly mood = signal<Mood>(this.saved?.mood ?? 'classic');
   /** The person has not chosen yet: the settings are offered once */
   readonly chosen = signal(!!this.saved);
+  /** Hidden floating guide (can be restored in Settings) */
+  readonly hidden = signal(this.loadHidden());
+  /** Shared look-picker sheet opened from either the guide or Settings */
+  readonly sheetOpen = signal(false);
 
   readonly name = computed(() => this.i18n.dict.mascot.heroes[this.hero()]);
 
@@ -56,6 +61,14 @@ export class Mascot {
     this.next.clear();
     try {
       localStorage.setItem(KEY, JSON.stringify({ hero, mood } satisfies Saved));
+    } catch {}
+  }
+
+  setHidden(hidden: boolean): void {
+    this.hidden.set(hidden);
+    try {
+      if (hidden) localStorage.setItem(HIDDEN_KEY, '1');
+      else localStorage.removeItem(HIDDEN_KEY);
     } catch {}
   }
 
@@ -93,5 +106,13 @@ export class Mascot {
       }
     } catch {}
     return null;
+  }
+
+  private loadHidden(): boolean {
+    try {
+      return localStorage.getItem(HIDDEN_KEY) === '1';
+    } catch {
+      return false;
+    }
   }
 }

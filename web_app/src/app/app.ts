@@ -8,10 +8,11 @@ import { Handmade } from './core/handmade';
 import { Theme } from './core/theme';
 import { Install } from './core/install';
 import { Snow } from './components/fx/snow';
+import { MascotGuide } from './components/mascot/mascot-guide';
 
 @Component({
   selector: 'app-root',
-  imports: [RouterOutlet, RouterLink, RouterLinkActive, Snow],
+  imports: [RouterOutlet, RouterLink, RouterLinkActive, Snow, MascotGuide],
   template: `
     <snow />
     <main class="page" [class.with-tabs]="showTabs()">
@@ -62,6 +63,8 @@ import { Snow } from './components/fx/snow';
     @if (store.toast(); as toast) {
       <div class="toast" role="status">{{ toast }}</div>
     }
+
+    <mascot-guide [route]="currentRoute()" [active]="showTabs()" />
   `,
 })
 export class App {
@@ -72,6 +75,7 @@ export class App {
 
   protected readonly theme = inject(Theme);
   protected readonly showTabs = signal(false);
+  protected readonly currentRoute = signal('/');
   protected readonly themeIcon = computed(() =>
     this.theme.mode() === 'auto' ? '◐' : this.theme.mode() === 'light' ? '☀' : '☾',
   );
@@ -94,6 +98,7 @@ export class App {
 
     this.router.events.pipe(filter((e) => e instanceof NavigationEnd)).subscribe((e) => {
       const path = (e as NavigationEnd).urlAfterRedirects.split('?')[0];
+      this.currentRoute.set(path);
       this.showTabs.set(
         !this.store.me()?.deleted &&
           (!['/login', '/register', '/deleted'].includes(path) || this.store.registered()),

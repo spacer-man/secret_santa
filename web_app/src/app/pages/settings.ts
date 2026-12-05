@@ -15,6 +15,7 @@ import {
 } from '../core/api';
 import { I18n, Key } from '../core/i18n';
 import { Push } from '../core/push';
+import { Mascot } from '../core/mascot';
 import { Store } from '../core/store';
 import { Telegram } from '../core/telegram';
 import { IosSteps } from '../components/ios-steps';
@@ -209,6 +210,24 @@ const PUSH_HINT: Partial<Record<string, Key>> = {
     </section>
 
     <section class="card">
+      <h2>{{ i18n.dict.mascot.showGuide }}</h2>
+      <p class="muted small">{{ i18n.dict.mascot.guideHint }}</p>
+      <div class="row">
+        <button
+          class="choice"
+          [class.selected]="!mascot.hidden()"
+          (click)="mascot.setHidden(!mascot.hidden())"
+        >
+          {{ !mascot.hidden() ? '☑' : '☐' }}
+          {{ i18n.dict.mascot[!mascot.hidden() ? 'guideShown' : 'guideHidden'] }}
+        </button>
+        <button class="btn btn-secondary" (click)="mascot.sheetOpen.set(true)">
+          🎭 {{ i18n.dict.mascot.changeLook }}
+        </button>
+      </div>
+    </section>
+
+    <section class="card">
       <h2>{{ i18n.t('accountTitle') }}</h2>
       <h3>{{ i18n.t('sessionsTitle') }}</h3>
       <ul class="identities sessions">
@@ -276,6 +295,7 @@ export class SettingsPage {
   private readonly store = inject(Store);
   private readonly router = inject(Router);
   private readonly push = inject(Push);
+  protected readonly mascot = inject(Mascot);
 
   protected readonly kinds = KINDS;
   protected readonly kindLabel = KIND_LABEL;

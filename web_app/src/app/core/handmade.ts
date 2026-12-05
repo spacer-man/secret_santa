@@ -1183,6 +1183,59 @@ function paperGrain(size = 128): void {
       `url(${URL.createObjectURL(blob)})`,
     );
   });
+
+  // Richer dual-tone paper tooth + fibers for the rolled scroll cylinder so grain stands out clearly
+  // on both dark and light themes.
+  const rCanvas = document.createElement('canvas');
+  rCanvas.width = rCanvas.height = size;
+  const rCtx = rCanvas.getContext('2d');
+  if (!rCtx) return;
+  const rImg = rCtx.createImageData(size, size);
+  const rd = rImg.data;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const idx = y * size + x;
+      const v = hash(idx * 3.17 + 19.3);
+      const coarse = noise1(x * 0.37 + y * 0.23 + 4.1) * 0.5 + 0.5;
+      const speck = v * 0.72 + coarse * 0.28;
+      const j = idx * 4;
+      if (speck > 0.52) {
+        // Light paper fiber flecks (visible on dark cylinder)
+        rd[j] = 246;
+        rd[j + 1] = 238;
+        rd[j + 2] = 224;
+        rd[j + 3] = Math.round(((speck - 0.52) / 0.48) * 64);
+      } else {
+        // Dark ink/cellulose pores (visible on light theme & highlights)
+        rd[j] = 20;
+        rd[j + 1] = 16;
+        rd[j + 2] = 11;
+        rd[j + 3] = Math.round(((0.52 - speck) / 0.52) * 76);
+      }
+    }
+  }
+  rCtx.putImageData(rImg, 0, 0);
+  // Short organic paper fibers across the tile
+  for (let i = 0; i < 42; i++) {
+    const fx = hash(i * 11.3 + 2.1) * size;
+    const fy = hash(i * 7.9 + 5.4) * size;
+    const len = 2.5 + hash(i * 3.7 + 1.2) * 5;
+    const ang = hash(i * 17.1 + 8.3) * Math.PI * 2;
+    const light = i % 2 === 0;
+    rCtx.strokeStyle = light ? 'rgba(248, 240, 226, 0.2)' : 'rgba(22, 18, 12, 0.24)';
+    rCtx.lineWidth = 0.85;
+    rCtx.beginPath();
+    rCtx.moveTo(fx, fy);
+    rCtx.lineTo(fx + Math.cos(ang) * len, fy + Math.sin(ang) * len);
+    rCtx.stroke();
+  }
+  rCanvas.toBlob((blob) => {
+    if (!blob) return;
+    document.documentElement.style.setProperty(
+      '--roll-grain',
+      `url(${URL.createObjectURL(blob)})`,
+    );
+  });
 }
 
 /**
@@ -1869,6 +1922,22 @@ export function paperRollGraphic(
     ribbon(edgeA, { w: 1.5, seed: seed + 1, jit: 0.75, taper: 0.45 }) +
     ribbon(edgeB.slice().reverse(), { w: 1.5, seed: seed + 2, jit: 0.75, taper: 0.45 });
 
+  // Subtle longitudinal paper fibers/scratches along the rolled sheet body
+  let fibers = '';
+  const span = Math.max(20, L - cap * 2 - 12);
+  const fiberCount = Math.max(3, Math.round(span / 55));
+  for (let f = 0; f < fiberCount; f++) {
+    const u0 = cap + 6 + hash(f * 13.7 + seed) * (span - 18);
+    const u1 = Math.min(L - cap - 6, u0 + 18 + hash(f * 5.9 + seed) * 28);
+    const vBase = T * (0.28 + hash(f * 9.1 + seed * 3) * 0.46);
+    const fPts: Pt[] = [
+      pt(u0, vBase + noise1(f + seed) * 0.7),
+      pt((u0 + u1) / 2, vBase + noise1(f + seed + 4) * 0.9),
+      pt(u1, vBase + noise1(f + seed + 8) * 0.7),
+    ];
+    fibers += ribbon(fPts, { w: 0.75, seed: seed + 40 + f, jit: 0.45, taper: 0.65 });
+  }
+
   // Irregular coiled-paper ellipses at both ends
   const endCoil = (cu: number, s: number): string => {
     const cv = T / 2;
@@ -1897,6 +1966,7 @@ export function paperRollGraphic(
 
   const svg =
     `<svg class="hm-roll-svg" width="${r1(w)}" height="${r1(h)}" viewBox="0 0 ${r1(w)} ${r1(h)}" aria-hidden="true">` +
+    `<g opacity="0.28">${fibers}</g>` +
     outlines +
     endCoil(cap, seed + 11) +
     endCoil(L - cap, seed + 29) +

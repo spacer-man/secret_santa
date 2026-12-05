@@ -3,6 +3,7 @@ import {
   Directive,
   ElementRef,
   Injectable,
+  OnInit,
   afterNextRender,
   inject,
   input,
@@ -21,7 +22,7 @@ import { paperRollGraphic } from './handmade';
 const ROLL_UP_MS = 210;
 const ROLL_DOWN_MS = 260;
 
-export type RollSide = 'top' | 'left';
+export type RollSide = 'top' | 'left' | 'right';
 
 const easeInOut = (p: number): number =>
   p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
@@ -30,7 +31,7 @@ const easeOutCubic = (p: number): number => 1 - Math.pow(1 - p, 3);
 
 function createRollDom(zIndex: number, side: RollSide): HTMLElement {
   const roll = document.createElement('div');
-  roll.className = side === 'left' ? 'paper-roll side-left' : 'paper-roll';
+  roll.className = side === 'top' ? 'paper-roll' : `paper-roll side-${side}`;
   roll.setAttribute('aria-hidden', 'true');
   roll.style.zIndex = String(zIndex);
   const core = document.createElement('span');
@@ -44,7 +45,8 @@ function createRollDom(zIndex: number, side: RollSide): HTMLElement {
 
 function syncRollVisual(roll: HTMLElement, side: RollSide, w: number, h: number): void {
   roll.classList.toggle('side-left', side === 'left');
-  const orientation = side === 'left' ? 'vertical' : 'horizontal';
+  roll.classList.toggle('side-right', side === 'right');
+  const orientation = side === 'top' ? 'horizontal' : 'vertical';
   const key = `${Math.round(w)}x${Math.round(h)}:${orientation}`;
   if (roll.dataset['gfxKey'] === key) return;
   roll.dataset['gfxKey'] = key;
@@ -56,7 +58,8 @@ function syncRollVisual(roll: HTMLElement, side: RollSide, w: number, h: number)
     ink.className = 'paper-roll-ink';
     roll.append(ink);
   }
-  const { clipPath, svg } = paperRollGraphic(w, h, orientation, side === 'left' ? 37 : 23);
+  const seed = side === 'right' ? 41 : side === 'left' ? 37 : 23;
+  const { clipPath, svg } = paperRollGraphic(w, h, orientation, seed);
   if (core) core.style.clipPath = clipPath;
   ink.innerHTML = svg;
 }
@@ -84,6 +87,12 @@ function clipLeft(ov: number, rightPx: number): string {
   return ov > 0
     ? `inset(${-ov}px ${rightPx.toFixed(1)}px ${-ov}px ${-ov}px)`
     : `inset(0px ${rightPx.toFixed(1)}px 0px 0px)`;
+}
+
+function clipRight(ov: number, leftPx: number): string {
+  return ov > 0
+    ? `inset(${-ov}px ${-ov}px ${-ov}px ${leftPx.toFixed(1)}px)`
+    : `inset(0px 0px 0px ${leftPx.toFixed(1)}px)`;
 }
 
 /** Runs one synchronized rAF roll animation with a timer fallback. Returns a cancel callback. */
@@ -134,29 +143,34 @@ function animateRoll(spec: RollSpec): () => void {
     }
 
     let apply: (p: number) => void;
-    if (side === 'left') {
+    if (side === 'left' || side === 'right') {
       roll.style.top = `${rect.top.toFixed(1)}px`;
       roll.style.left = '0px';
       roll.style.height = `${h.toFixed(1)}px`;
       roll.style.width = '';
       const rw = roll.getBoundingClientRect().width || 26;
-      syncRollVisual(roll, 'left', rw, h);
+      syncRollVisual(roll, side, rw, h);
 
-      const xStart = dir === 'out' ? rect.right : rect.left;
-      const xEnd = dir === 'out' ? rect.left : rect.right;
+      const fromRight = side === 'right';
+      const xStart = (dir === 'out') === fromRight ? rect.left : rect.right;
+      const xEnd = (dir === 'out') === fromRight ? rect.right : rect.left;
+      const clipFn = fromRight ? clipRight : clipLeft;
       apply = (p: number) => {
         const e = dir === 'out' ? easeInOut(p) : easeOutCubic(p);
         const x = xStart + (xEnd - xStart) * e;
-        const clipR = Math.max(0, w - (x - rect.left));
+        const clipPx = fromRight ? Math.max(0, x - rect.left) : Math.max(0, w - (x - rect.left));
         const scaleX = dir === 'out' ? 0.65 + 0.45 * e : 1.1 - 0.55 * e;
-        const rollLeft =
-          dir === 'out'
+        const rollLeft = fromRight
+          ? dir === 'out'
+            ? Math.min(xEnd - rw * 0.75, x - rw * 0.6 + 4 * e)
+            : Math.min(xStart - rw * 0.85, x - rw * 0.6 - 4 * (1 - e))
+          : dir === 'out'
             ? Math.max(xEnd - rw * 0.25, x - rw * 0.5 - 6 * e)
             : Math.max(xStart, x - 12 * (1 - e));
         el.style.clipPath =
           p >= 1 && dir === 'out'
-            ? clipLeft(overshoot, w + overshoot + 8)
-            : clipLeft(overshoot, clipR);
+            ? clipFn(overshoot, w + overshoot + 8)
+            : clipFn(overshoot, clipPx);
         roll.style.transform = `translate3d(${rollLeft.toFixed(1)}px, 0px, 0) scaleX(${scaleX.toFixed(2)})`;
         roll.style.opacity =
           dir === 'out'
@@ -223,9 +237,11 @@ function animateRoll(spec: RollSpec): () => void {
   if (dir === 'in') {
     el.style.pointerEvents = '';
     el.style.clipPath =
-      side === 'left'
-        ? clipLeft(overshoot, el.offsetWidth + overshoot || 9999)
-        : clipTop(overshoot, el.offsetHeight + overshoot || 9999);
+      side === 'right'
+        ? clipRight(overshoot, el.offsetWidth + overshoot || 9999)
+        : side === 'left'
+          ? clipLeft(overshoot, el.offsetWidth + overshoot || 9999)
+          : clipTop(overshoot, el.offsetHeight + overshoot || 9999);
     const r = el.getBoundingClientRect();
     if (r.width > 0 && r.height > 0) {
       startLoop();
@@ -487,7 +503,7 @@ export class PageRoll {
 @Directive({
   selector: '[paperRoll]',
 })
-export class PaperRollDirective {
+export class PaperRollDirective implements OnInit {
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
   private readonly pageRoll = inject(PageRoll);
 
@@ -496,14 +512,21 @@ export class PaperRollDirective {
   readonly side = input<RollSide>('top', { alias: 'paperRollSide' });
 
   constructor() {
-    if (!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
-      this.host.style.clipPath =
-        this.side() === 'left' ? 'inset(0px 100% 0px 0px)' : 'inset(0px 0px 100% 0px)';
-    }
     afterNextRender(() =>
       this.pageRoll.openElement(this.host, this.backdrop(), this.overshoot(), this.side()),
     );
     inject(DestroyRef).onDestroy(() => this.pageRoll.cancelElement(this.host));
+  }
+
+  ngOnInit(): void {
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    const s = this.side();
+    this.host.style.clipPath =
+      s === 'right'
+        ? 'inset(0px 0px 0px 100%)'
+        : s === 'left'
+          ? 'inset(0px 100% 0px 0px)'
+          : 'inset(0px 0px 100% 0px)';
   }
 }
 

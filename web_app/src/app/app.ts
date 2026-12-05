@@ -16,29 +16,30 @@ import { MascotGuide } from './components/mascot/mascot-guide';
   template: `
     <snow />
     <main class="page" [class.with-tabs]="showTabs()">
+      <div class="sheet-pins">
+        <button
+          class="theme-toggle icon-btn pin-tag"
+          [attr.aria-label]="i18n.t(themeLabel())"
+          [title]="i18n.t(themeLabel())"
+          (click)="theme.cycle()"
+        >
+          {{ themeIcon() }}
+        </button>
+        @if (store.registered() && !store.me()?.deleted) {
+          <a
+            class="theme-toggle icon-btn pin-tag"
+            routerLink="/settings"
+            routerLinkActive="active"
+            [attr.aria-label]="i18n.t('settings')"
+            [title]="i18n.t('settings')"
+            >⚙</a
+          >
+        }
+      </div>
       <router-outlet />
       <footer class="imprint">
         <span class="seal" aria-hidden="true"><i>❄</i></span>
         <span class="imprint-text">{{ i18n.t('appName') }} · {{ i18n.t('imprint') }}</span>
-        <span class="imprint-tools">
-          <button
-            class="theme-toggle icon-btn"
-            [attr.aria-label]="i18n.t(themeLabel())"
-            [title]="i18n.t(themeLabel())"
-            (click)="theme.cycle()"
-          >
-            {{ themeIcon() }}
-          </button>
-          @if (store.registered() && !store.me()?.deleted) {
-            <a
-              class="theme-toggle icon-btn"
-              routerLink="/settings"
-              [attr.aria-label]="i18n.t('settings')"
-              [title]="i18n.t('settings')"
-              >⚙</a
-            >
-          }
-        </span>
       </footer>
     </main>
 

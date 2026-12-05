@@ -1633,7 +1633,7 @@ blockquote {
 /* Small print at the bottom of the sheet */
 .imprint {
   flex-direction: row !important;
-  justify-content: space-between;
+  justify-content: flex-start;
   align-items: center;
   gap: 0.6rem !important;
   margin-top: 0.4rem;
@@ -2983,7 +2983,7 @@ svg.hm-field {
 .mascot-fab {
   position: fixed;
   z-index: 12;
-  left: 0.7rem;
+  right: 0.7rem;
   bottom: calc(4.8rem + env(safe-area-inset-bottom));
   width: 3.7rem;
   height: 3.7rem;
@@ -3009,14 +3009,14 @@ svg.hm-field {
   height: 100%;
   border-radius: 50%;
   overflow: hidden;
-  -webkit-clip-path: circle(48% at 50% 50%);
-  clip-path: circle(48% at 50% 50%);
+  -webkit-clip-path: circle(46% at 50% 50%);
+  clip-path: circle(46% at 50% 50%);
 }
 .mascot-fab mascot-art {
   display: block;
   width: 100%;
-  transform: translateY(10%) scale(1.18);
-  transform-origin: 50% 25%;
+  transform: translateY(-2%) scale(1.01);
+  transform-origin: 50% 50%;
 }
 .mascot-backdrop {
   z-index: 34;
@@ -3257,13 +3257,18 @@ svg.hm.hm-free {
 .sign-in:not(:has(.sign-in-google:not(:empty), .sign-in-telegram iframe)) .sign-in-or {
   display: none;
 }
-/* Theme and settings: square icon buttons as tall as the old text button */
-.imprint-tools {
-  display: flex;
-  gap: 0.5rem;
+/* Theme and settings: two paper bookmarks pinned to the top edge of the sheet */
+.sheet-pins {
+  position: relative;
+  z-index: 2;
+  flex-direction: row !important;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 0.5rem !important;
+  margin: -0.2rem 0 -0.65rem;
 }
 .theme-toggle.icon-btn {
-  --icon-btn: 1.8rem;
+  --icon-btn: 1.95rem;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -3273,6 +3278,40 @@ svg.hm.hm-free {
   font-size: 1.15rem;
   line-height: 1;
   text-decoration: none;
+  color: var(--ink);
+}
+.pin-tag {
+  position: relative;
+  background: var(--paper);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.14);
+  transform: rotate(-2.5deg);
+}
+.pin-tag:nth-child(2) {
+  transform: rotate(2.5deg);
+}
+.pin-tag::before {
+  content: '';
+  position: absolute;
+  top: -0.18rem;
+  left: 50%;
+  width: 0.34rem;
+  height: 0.34rem;
+  border-radius: 50%;
+  background: var(--stamp);
+  transform: translateX(-50%);
+  opacity: 0.9;
+  pointer-events: none;
+}
+.pin-tag:where(.hm-ready) {
+  border: none;
+}
+.sheet-pins .theme-toggle > svg.hm {
+  --hm: var(--ink);
+}
+.pin-tag.active,
+.sheet-pins .pin-tag.active > svg.hm {
+  color: var(--stamp);
+  --hm: var(--stamp);
 }
 .identities {
   list-style: none;

@@ -1,8 +1,9 @@
 import { Routes } from '@angular/router';
+import { rollPage } from './core/page-roll';
 import { needsLogin, needsUser } from './core/store';
 import { HomePage } from './pages/home';
 
-export const routes: Routes = [
+const pageRoutes: Routes = [
   { path: '', component: HomePage, canActivate: [needsUser] },
   {
     path: 'login',
@@ -38,5 +39,9 @@ export const routes: Routes = [
     path: 'rules',
     loadComponent: () => import('./pages/how-to').then((m) => m.HowToPage),
   },
+];
+
+export const routes: Routes = [
+  ...pageRoutes.map((r) => ({ ...r, canDeactivate: [rollPage] })),
   { path: '**', redirectTo: '' },
 ];

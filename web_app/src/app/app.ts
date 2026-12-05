@@ -1,7 +1,8 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, ElementRef, afterNextRender, computed, inject, signal, viewChild } from '@angular/core';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { filter } from 'rxjs';
 import { I18n } from './core/i18n';
+import { PageRoll } from './core/page-roll';
 import { Store } from './core/store';
 import { Telegram } from './core/telegram';
 import { Handmade } from './core/handmade';
@@ -15,7 +16,7 @@ import { MascotGuide } from './components/mascot/mascot-guide';
   imports: [RouterOutlet, RouterLink, RouterLinkActive, Snow, MascotGuide],
   template: `
     <snow />
-    <main class="page" [class.with-tabs]="showTabs()">
+    <main #pageEl class="page" [class.with-tabs]="showTabs()">
       <div class="sheet-pins">
         <button
           class="theme-toggle icon-btn pin-tag"
@@ -42,6 +43,7 @@ import { MascotGuide } from './components/mascot/mascot-guide';
         <span class="imprint-text">{{ i18n.t('appName') }} · {{ i18n.t('imprint') }}</span>
       </footer>
     </main>
+    <div #rollEl class="page-roll" aria-hidden="true"></div>
 
     @if (showTabs()) {
       <nav class="tabs">
@@ -73,6 +75,10 @@ export class App {
   protected readonly store = inject(Store);
   private readonly tg = inject(Telegram);
   private readonly router = inject(Router);
+  private readonly pageRoll = inject(PageRoll);
+
+  private readonly pageEl = viewChild.required<ElementRef<HTMLElement>>('pageEl');
+  private readonly rollEl = viewChild.required<ElementRef<HTMLElement>>('rollEl');
 
   protected readonly theme = inject(Theme);
   protected readonly showTabs = signal(false);
@@ -94,6 +100,9 @@ export class App {
     this.theme.init();
     inject(Handmade).start();
     inject(Install).init();
+    afterNextRender(() =>
+      this.pageRoll.attach(this.pageEl().nativeElement, this.rollEl().nativeElement),
+    );
     document.documentElement.lang = this.i18n.lang();
     document.title = this.i18n.t('appName');
 

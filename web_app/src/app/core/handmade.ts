@@ -45,7 +45,7 @@ const RULES: [selector: string, kind: Kind][] = [
   ['.card-btn.quiet', 'chip'],
   // Framed things: buttons, options to choose from, cards
   [
-    '.btn-secondary, .shop-card, .card-btn, .snow-mode, .reaction, .pattern-btn, .shop-set, .theme-toggle, .mascot-opt, .choice',
+    '.btn-secondary, .shop-card, .card-btn, .snow-mode, .reaction, .pattern-btn, .shop-set, .theme-toggle:not(.pin-tag), .mascot-opt, .choice',
     'card',
   ],
   ['.page', 'sheet-frame'],
@@ -69,8 +69,8 @@ const RULES: [selector: string, kind: Kind][] = [
   ['.badge, .chip', 'chip'],
   // Form fields cannot hold a drawing inside: it is laid over them
   ['.select, .textarea, .input', 'field'],
-  // Buttons over the scene: paper tags stuck onto the illustration
-  ['.mandarin-chip, .decor-btn', 'tag'],
+  // Buttons over the scene and pinned slips: opaque paper tags
+  ['.mandarin-chip, .decor-btn, .pin-tag', 'tag'],
   ['.snow-btn, .zoom button, .mascot-fab', 'tag-round'],
 ];
 const SELECTOR = RULES.map(([s]) => s).join(', ');

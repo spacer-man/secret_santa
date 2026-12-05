@@ -80,6 +80,7 @@ const TYPE_MS = 22;
             class="mascot-toast-card"
             paperRoll
             [paperRollOvershoot]="22"
+            paperRollSide="left"
             role="region"
             [attr.aria-label]="i18n.t('installTitle')"
           >
@@ -133,6 +134,7 @@ const TYPE_MS = 22;
             class="mascot-toast-card"
             paperRoll
             [paperRollOvershoot]="22"
+            paperRollSide="left"
             role="dialog"
             [attr.aria-label]="mascot.name()"
           >
@@ -344,7 +346,7 @@ export class MascotGuide {
     if (this.closing) return;
     this.closing = true;
     try {
-      await this.pageRoll.closeElement(this.toastCard()?.nativeElement, null, 22);
+      await this.pageRoll.closeElement(this.toastCard()?.nativeElement, null, 22, 'left');
     } finally {
       this.closing = false;
     }

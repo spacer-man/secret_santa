@@ -1803,3 +1803,104 @@ export function shopTabsSvg(w: number, h: number, slots: TabSlotBox[], seed = 17
     `</svg>`
   );
 }
+
+/**
+ * Generates an organic uneven paper silhouette (`clipPath`) and matching hand-drawn
+ * pencil outlines + irregular coiled-paper end ellipses for the scroll roll cylinder.
+ */
+export function paperRollGraphic(
+  w: number,
+  h: number,
+  orientation: 'horizontal' | 'vertical',
+  seed = 23,
+): { clipPath: string; svg: string } {
+  const horiz = orientation === 'horizontal';
+  const L = horiz ? w : h;
+  const T = horiz ? h : w;
+  if (L <= 4 || T <= 4) return { clipPath: '', svg: '' };
+
+  const pt = (u: number, v: number): Pt => (horiz ? [u, v] : [v, u]);
+  const ru = Math.min(5.2, T * 0.22);
+  const rv = Math.max(4, T * 0.42);
+  const cap = ru + 2;
+  const amp = 1.45;
+  const steps = Math.max(3, Math.round((L - cap * 2) / 12));
+
+  // Build organic closed body silhouette (top edge -> far cap -> bottom edge -> near cap)
+  const bodyPts: Pt[] = [];
+  const edgeA: Pt[] = [];
+  const edgeB: Pt[] = [];
+
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const u = cap + (L - cap * 2) * t;
+    const nA = noise1(i * 0.85 + seed * 7.7) * amp;
+    const nB = noise1(i * 0.85 + seed * 13.1 + 31) * amp;
+    const vA = 1.2 + nA;
+    const vB = T - 1.2 + nB;
+    bodyPts.push(pt(u, vA));
+    edgeA.push(pt(u, vA));
+    edgeB.push(pt(u, vB));
+  }
+
+  // Right / bottom end cap arc
+  const capSteps = 5;
+  for (let i = 1; i < capSteps; i++) {
+    const a = -Math.PI / 2 + (i / capSteps) * Math.PI;
+    const j = noise1(i * 1.1 + seed * 5.1) * 1.1;
+    bodyPts.push(pt(L - cap + Math.cos(a) * (cap - 0.5 + j), T / 2 + Math.sin(a) * (T / 2 - 1)));
+  }
+
+  for (let i = steps; i >= 0; i--) {
+    bodyPts.push(edgeB[i]);
+  }
+
+  // Left / top end cap arc
+  for (let i = 1; i < capSteps; i++) {
+    const a = Math.PI / 2 + (i / capSteps) * Math.PI;
+    const j = noise1(i * 1.1 + seed * 9.3) * 1.1;
+    bodyPts.push(pt(cap + Math.cos(a) * (cap - 0.5 + j), T / 2 + Math.sin(a) * (T / 2 - 1)));
+  }
+
+  const clipPath = `path("${blob(bodyPts)}")`;
+
+  // Hand-drawn pencil outlines along both long edges
+  const outlines =
+    ribbon(edgeA, { w: 1.5, seed: seed + 1, jit: 0.75, taper: 0.45 }) +
+    ribbon(edgeB.slice().reverse(), { w: 1.5, seed: seed + 2, jit: 0.75, taper: 0.45 });
+
+  // Irregular coiled-paper ellipses at both ends
+  const endCoil = (cu: number, s: number): string => {
+    const cv = T / 2;
+    const ovalPts: Pt[] = [];
+    const nOval = 12;
+    for (let i = 0; i <= nOval; i++) {
+      const a = (i / nOval) * Math.PI * 2 + s * 0.4;
+      const k = 1 + 0.16 * noise1(i * 0.9 + s * 4.3);
+      ovalPts.push(pt(cu + Math.cos(a) * ru * k, cv + Math.sin(a) * rv * k));
+    }
+    const baseFill = `<path class="hm-roll-end" d="${blob(ovalPts.slice(0, -1))}"/>`;
+    const outerStroke = ribbon(ovalPts, { w: 1.3, seed: s + 3, jit: 0.4, taper: 0.2 });
+
+    const spiralPts: Pt[] = [];
+    const nSp = 16;
+    for (let i = 0; i <= nSp; i++) {
+      const t = i / nSp;
+      const a = s + t * Math.PI * 3.6;
+      const rad = (0.78 - t * 0.62) * (1 + 0.14 * noise1(i * 0.8 + s * 2.7));
+      spiralPts.push(pt(cu + Math.cos(a) * ru * rad, cv + Math.sin(a) * rv * rad));
+    }
+    const spiralStroke = ribbon(spiralPts, { w: 1.05, seed: s + 7, jit: 0.3, taper: 0.35 });
+    const dot = `<circle class="hm-fill" cx="${r1(pt(cu, cv)[0])}" cy="${r1(pt(cu, cv)[1])}" r="1.4" opacity="0.72"/>`;
+    return baseFill + outerStroke + spiralStroke + dot;
+  };
+
+  const svg =
+    `<svg class="hm-roll-svg" width="${r1(w)}" height="${r1(h)}" viewBox="0 0 ${r1(w)} ${r1(h)}" aria-hidden="true">` +
+    outlines +
+    endCoil(cap, seed + 11) +
+    endCoil(L - cap, seed + 29) +
+    `</svg>`;
+
+  return { clipPath, svg };
+}

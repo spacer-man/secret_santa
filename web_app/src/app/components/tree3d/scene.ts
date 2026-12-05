@@ -394,6 +394,7 @@ export class TreeWorld {
   private frame = 0;
   private running = false;
   private visible = true;
+  private paused = false;
   private clock = new THREE.Clock();
   private observer?: IntersectionObserver;
   private readonly cleanup: (() => void)[] = [];
@@ -3392,8 +3393,15 @@ export class TreeWorld {
 
   private lastDrawNow = 0;
 
+  setPaused(paused: boolean): void {
+    if (this.paused === paused) return;
+    this.paused = paused;
+    if (paused) this.stop();
+    else this.start();
+  }
+
   private start(): void {
-    if (!this.live || this.running || !this.visible || document.hidden) return;
+    if (!this.live || this.running || this.paused || !this.visible || document.hidden) return;
     this.running = true;
     this.clock.getDelta();
     this.perfLast = 0;

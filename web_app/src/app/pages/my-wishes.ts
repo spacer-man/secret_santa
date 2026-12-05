@@ -3,6 +3,7 @@ import { DatePipe, KeyValuePipe } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { Api, MyWish } from '../core/api';
 import { I18n, Key } from '../core/i18n';
+import { Store } from '../core/store';
 import { MediaList } from '../components/media';
 
 @Component({
@@ -52,7 +53,8 @@ import { MediaList } from '../components/media';
 export class MyWishesPage {
   protected readonly i18n = inject(I18n);
   private readonly api = inject(Api);
-  protected readonly wishes = signal<MyWish[] | null>(null);
+  private readonly store = inject(Store);
+  protected readonly wishes = this.store.wishes;
   protected readonly error = signal('');
 
   constructor() {
@@ -61,9 +63,9 @@ export class MyWishesPage {
 
   async load(): Promise<void> {
     try {
-      this.wishes.set(await this.api.wishes());
+      await this.store.refreshWishes();
     } catch {
-      this.error.set(this.i18n.t('error'));
+      if (!this.wishes()) this.error.set(this.i18n.t('error'));
     }
   }
 
@@ -75,7 +77,7 @@ export class MyWishesPage {
     if (!confirm(this.i18n.t('confirmDelete'))) return;
     try {
       await this.api.deleteWish(w.id);
-      this.wishes.update((list) => list?.filter((x) => x.id !== w.id) ?? null);
+      this.store.wishes.update((list) => list?.filter((x) => x.id !== w.id) ?? null);
     } catch {
       this.error.set(this.i18n.t('error'));
     }

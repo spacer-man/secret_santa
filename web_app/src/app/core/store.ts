@@ -1,6 +1,6 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { CanActivateFn, Router } from '@angular/router';
-import { Api, Config, Gift, Me, Stats } from './api';
+import { Api, Config, Delivery, Gift, Me, MyWish, Stats } from './api';
 import { Telegram } from './telegram';
 
 const REF_KEY = 'santa.ref';
@@ -15,6 +15,8 @@ export class Store {
   readonly me = signal<Me | null>(null);
   readonly stats = signal<Stats | null>(null);
   readonly gift = signal<Gift | null>(null);
+  readonly wishes = signal<MyWish[] | null>(null);
+  readonly inbox = signal<Delivery[] | null>(null);
   readonly toast = signal<string | null>(null);
 
   /** Ticks every second: drives countdowns */
@@ -65,8 +67,21 @@ export class Store {
       } catch {
         this.me.set(null);
       }
-      if (this.registered()) await this.refreshGift();
+      if (this.registered()) {
+        await this.refreshGift();
+        this.warmSecondary();
+      }
     }
+  }
+
+  /** Prefetches secondary tab lists in idle time so tab switches render immediately */
+  private warmSecondary(): void {
+    const run = () => {
+      if (this.wishes() === null) void this.refreshWishes().catch(() => {});
+      if (this.inbox() === null) void this.refreshInbox().catch(() => {});
+    };
+    if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: 3000 });
+    else setTimeout(run, 1000);
   }
 
   async refreshStats(): Promise<void> {
@@ -79,6 +94,18 @@ export class Store {
     try {
       this.gift.set(await this.api.gift());
     } catch {}
+  }
+
+  async refreshWishes(): Promise<MyWish[]> {
+    const list = await this.api.wishes();
+    this.wishes.set(list);
+    return list;
+  }
+
+  async refreshInbox(): Promise<Delivery[]> {
+    const list = await this.api.inbox();
+    this.inbox.set(list);
+    return list;
   }
 
   showToast(text: string): void {

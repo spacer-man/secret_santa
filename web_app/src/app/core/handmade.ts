@@ -82,6 +82,25 @@ const BARE: Kind[] = ['ink-block', 'card', 'light', 'bar-track', 'bar-fill', 'no
 /** Classes that change how an element is drawn */
 const STATES = ['selected', 'active', 'done', 'mine', 'locked'];
 
+/** Class names referenced by RULES or STATES; other class toggles never alter drawings */
+const WATCHED_CLASSES = new Set<string>([
+  ...STATES,
+  ...(SELECTOR.match(/\.[a-zA-Z0-9_-]+/g) ?? []).map((c) => c.slice(1)),
+]);
+
+function classAffectsDrawing(oldVal: string | null, el: Element): boolean {
+  const prev = new Set((oldVal ?? '').split(/\s+/).filter(Boolean));
+  const cur = el.classList;
+  for (let i = 0; i < cur.length; i++) {
+    const cls = cur[i];
+    if (!prev.has(cls) && WATCHED_CLASSES.has(cls)) return true;
+  }
+  for (const cls of prev) {
+    if (!cur.contains(cls) && WATCHED_CLASSES.has(cls)) return true;
+  }
+  return false;
+}
+
 /** What "boils": a few variants of the drawing are shown in turn, as in drawn animation */
 const BOILING = '.seal, .btn-primary, .doodle, .load-bar, .load-bar > span';
 /**
@@ -1203,6 +1222,7 @@ export class Handmade {
   private readonly resizes = new ResizeObserver((entries) =>
     requestAnimationFrame(() => this.redrawBatch(entries.map((e) => e.target as HTMLElement))),
   );
+  private observer?: MutationObserver;
   private counter = 0;
   private queued = false;
 
@@ -1222,32 +1242,47 @@ export class Handmade {
     this.listen();
     // Changes inside drawings or ticking countdown digits never move drawn shapes around:
     // ignore SVG mutations and characterData outside titles (ResizeObserver handles box changes)
-    new MutationObserver((records) => {
+    this.observer = new MutationObserver((records) => {
       const relevant = records.some((r) => {
         if (r.target instanceof SVGElement) return false;
+        if (r.type === 'childList') {
+          for (let i = 0; i < r.addedNodes.length; i++) {
+            if (!(r.addedNodes[i] instanceof SVGElement)) return true;
+          }
+          for (let i = 0; i < r.removedNodes.length; i++) {
+            if (!(r.removedNodes[i] instanceof SVGElement)) return true;
+          }
+          return false;
+        }
         if (r.type === 'characterData') {
           const el = r.target.parentElement;
           return !!el && !!el.closest('.card > h2, .label, .page-title');
         }
+        if (r.type === 'attributes') {
+          return r.target instanceof Element && classAffectsDrawing(r.oldValue, r.target);
+        }
         return true;
       });
       if (relevant) this.schedule();
-    }).observe(document.body, {
+    });
+    this.observer.observe(document.body, {
       childList: true,
       subtree: true,
       characterData: true,
       // Classes: an option gets selected, a tab becomes active
       attributes: true,
       attributeFilter: ['class'],
+      attributeOldValue: true,
     });
     document.fonts?.ready.then(() => this.redrawBatch(Array.from(this.drawings.keys()), true));
-    this.schedule();
+    this.scan();
   }
 
   private schedule(): void {
     if (this.queued) return;
     this.queued = true;
-    requestAnimationFrame(() => {
+    // Draw in a microtask before the browser paints newly inserted buttons/cards
+    queueMicrotask(() => {
       this.queued = false;
       this.scan();
     });
@@ -1261,7 +1296,7 @@ export class Handmade {
       d.svg.remove();
       d.outline?.remove();
       d.layers?.forEach((layer) => layer.remove());
-      el.classList.remove('hm-host', 'hm-bare', 'hm-btn');
+      el.classList.remove('hm-host', 'hm-ready', 'hm-bare', 'hm-btn');
       this.drawings.delete(el);
     });
     const matched = Array.from(document.querySelectorAll<HTMLElement>(SELECTOR));
@@ -1284,7 +1319,6 @@ export class Handmade {
         el.after(svg);
       } else {
         el.classList.add('hm-host');
-        if (BARE.includes(kind)) el.classList.add('hm-bare');
         if (makeRel) el.style.position = 'relative';
         if (kind === 'picture') el.append(svg);
         else el.prepend(svg);
@@ -1307,6 +1341,8 @@ export class Handmade {
     }
     // Phase 3 (batch read + batch write): measure all boxes once, then update SVG markup
     this.redrawBatch(matched);
+    // Drop attribute mutations added by scan/redrawBatch itself so it doesn't re-run
+    this.observer?.takeRecords();
   }
 
   private redrawBatch(els: HTMLElement[], force = false): void {
@@ -1350,12 +1386,13 @@ export class Handmade {
     }
     const textKey = d.kind === 'title' ? (el.textContent ?? '') : '';
     const state = STATES.filter((c) => el.classList.contains(c)).join('.');
-    const size = `${w}x${h}|${textKey}|${state}`;
+    const keyH = d.kind === 'top-rule' ? 4 : h;
+    const size = `${w}x${keyH}|${textKey}|${state}`;
     if (size === d.size && !force) return;
     d.size = size;
     d.svg.setAttribute('width', String(w + PAD * 2));
-    d.svg.setAttribute('height', String(h + PAD * 2));
-    d.svg.setAttribute('viewBox', `${-PAD} ${-PAD} ${w + PAD * 2} ${h + PAD * 2}`);
+    d.svg.setAttribute('height', String(keyH + PAD * 2));
+    d.svg.setAttribute('viewBox', `${-PAD} ${-PAD} ${w + PAD * 2} ${keyH + PAD * 2}`);
     let html = '';
     const { markups, pieces } = this.render(el, d, w, h, d.nonce, d.press);
     const free = d.free && !CALM;
@@ -1385,6 +1422,8 @@ export class Handmade {
       d.svg.classList.remove('hm-anim');
       d.svg.innerHTML = html;
     }
+    el.classList.add('hm-ready');
+    if (BARE.includes(d.kind)) el.classList.add('hm-bare');
     if (el.classList.contains('hm-btn')) this.ahead(el);
   }
 
@@ -1437,16 +1476,17 @@ export class Handmade {
     if (this.idleQueued) return;
     this.idleQueued = true;
     const work = (deadline: { timeRemaining(): number }) => {
+      let done = 0;
       for (const target of this.pending) {
-        if (deadline.timeRemaining() < 3) break;
+        if (done >= 2 || deadline.timeRemaining() < 6) break;
         this.pending.delete(target);
         const d = this.drawings.get(target);
         const w = target.offsetWidth;
         const h = target.offsetHeight;
         if (!d || !w || !h || !target.isConnected) continue;
+        done++;
         // Pressed now / released now, and for a still button the next hover drawing
         this.render(target, d, w, h, d.nonce, !d.press);
-        this.render(target, d, w, h, d.nonce, d.press);
         if (!d.boils && HOVER) {
           this.render(target, d, w, h, d.nonce + 1, false);
           this.render(target, d, w, h, d.nonce + 1, true);

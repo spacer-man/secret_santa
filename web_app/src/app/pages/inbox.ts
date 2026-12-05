@@ -107,7 +107,7 @@ export class InboxPage {
   private readonly store = inject(Store);
   private readonly tg = inject(Telegram);
 
-  protected readonly gifts = signal<Delivery[] | null>(null);
+  protected readonly gifts = this.store.inbox;
   protected readonly error = signal('');
   protected readonly reactions = () => this.store.config()?.reactions ?? [];
   protected drafts: Record<string, string> = {};
@@ -122,9 +122,9 @@ export class InboxPage {
       if (this.store.gift()?.status === 'ready') {
         this.store.gift.set(await this.api.openGift());
       }
-      this.gifts.set(await this.api.inbox());
+      await this.store.refreshInbox();
     } catch {
-      this.error.set(this.i18n.t('error'));
+      if (!this.gifts()) this.error.set(this.i18n.t('error'));
     }
   }
 

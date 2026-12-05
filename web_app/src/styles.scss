@@ -243,6 +243,16 @@ p {
   initial-value: 0deg;
   inherits: false;
 }
+@property --mark-l {
+  syntax: '<percentage>';
+  initial-value: 0%;
+  inherits: false;
+}
+@property --mark-r {
+  syntax: '<percentage>';
+  initial-value: 66.667%;
+  inherits: false;
+}
 
 .btn-primary {
   color: var(--dark-color);
@@ -1682,20 +1692,20 @@ svg.hm {
 }
 
 /* Titles: the rules are drawn, the pseudo-elements only keep the text centred */
-.card > h2,
-.label,
-.page-title {
+.card:where(.hm-ready) > h2,
+.label:where(.hm-ready),
+.page-title:where(.hm-ready) {
   justify-content: center;
 }
-.card > h2::before,
-.card > h2::after,
-.label::before,
-.label::after,
-.page-title::before,
-.page-title::after {
+.card:where(.hm-ready) > h2::before,
+.card:where(.hm-ready) > h2::after,
+.label:where(.hm-ready)::before,
+.label:where(.hm-ready)::after,
+.page-title:where(.hm-ready)::before,
+.page-title:where(.hm-ready)::after {
   display: none;
 }
-.page::before {
+.page:where(.hm-ready)::before {
   display: none;
 }
 /* The sheet must not become a stacking context: bottom sheets inside it cover the tab bar */
@@ -1712,8 +1722,8 @@ svg.hm {
 }
 
 /* Stamp frame */
-.festive,
-.gift-card {
+.festive:where(.hm-ready),
+.gift-card:where(.hm-ready) {
   background: none;
   border: none;
   box-shadow: none;
@@ -1728,26 +1738,26 @@ svg.hm {
 }
 
 /* Buttons */
-.btn-primary,
-.btn-primary:hover:not(:disabled),
-.btn-primary:active:not(:disabled) {
+.btn-primary:where(.hm-ready),
+.btn-primary:where(.hm-ready):hover:not(:disabled),
+.btn-primary:where(.hm-ready):active:not(:disabled) {
   background: none;
   box-shadow: none;
 }
-.btn-primary::before {
+.btn-primary:where(.hm-ready)::before {
   display: none;
 }
 .btn-primary > svg.hm {
   --hm: var(--stamp);
 }
-.btn-secondary {
+.btn-secondary:where(.hm-ready) {
   border: none;
   box-shadow: none;
 }
 
 /* Numerals: each leaf hangs slightly differently */
-.number,
-.stats b {
+.number:where(.hm-ready),
+.stats b:where(.hm-ready) {
   border-bottom: none;
 }
 .unit:nth-child(odd),
@@ -1763,7 +1773,7 @@ svg.hm {
 }
 
 /* The illustration: a painted uneven edge and a frame over the canvas */
-.tree-card {
+.tree-card:where(.hm-ready) {
   border: none;
   box-shadow: none;
   overflow: visible;
@@ -1772,17 +1782,17 @@ svg.hm {
   z-index: 3;
 }
 
-.tabs,
-.sheet {
+.tabs:where(.hm-ready),
+.sheet:where(.hm-ready) {
   border-top: none;
 }
-.tabs a.active {
+.tabs a.active:where(.hm-ready) {
   border-bottom-color: transparent;
   background: linear-gradient(var(--stamp), var(--stamp)) 50% 100% / 60% 2px no-repeat;
 }
 
 /* Watercolour blots under pictures */
-.sheet-emoji {
+.sheet-emoji:where(.hm-ready) {
   background: none;
 }
 .sheet-emoji > svg.hm {
@@ -1824,10 +1834,10 @@ svg.hm {
 }
 
 /* Buttons over the scene: paper tags stuck onto the illustration, each a little askew */
-.mandarin-chip,
-.decor-btn,
-.snow-btn,
-.zoom button {
+.mandarin-chip:where(.hm-ready),
+.decor-btn:where(.hm-ready),
+.snow-btn:where(.hm-ready),
+.zoom button:where(.hm-ready) {
   color: var(--ink);
   background: none;
   border: none;
@@ -2013,14 +2023,14 @@ svg.hm.hm-press {
 .wave .bar > span > svg.hm {
   --hm: var(--ink-2);
 }
-.btn-ghost {
+.btn-ghost:where(.hm-ready) {
   border: none;
 }
-.sheet h3,
-.earn li {
+.sheet h3:where(.hm-ready),
+.earn li:where(.hm-ready) {
   border-bottom: none;
 }
-.card.row {
+.card.row:where(.hm-ready) {
   border-top: none;
 }
 .card.row > svg.hm {
@@ -2033,7 +2043,7 @@ svg.hm.hm-press {
   --hm: var(--ink);
   --hm-dark: var(--ink);
 }
-.toast {
+.toast:where(.hm-ready) {
   background: none;
   box-shadow: none;
 }
@@ -2071,11 +2081,11 @@ blockquote > svg.hm,
 .idea > svg.hm {
   --hm: var(--gold);
 }
-blockquote,
-.idea {
+blockquote:where(.hm-ready),
+.idea:where(.hm-ready) {
   border-left-color: transparent;
 }
-.wave li.mine {
+.wave li.mine:where(.hm-ready) {
   box-shadow: none;
 }
 .badge > svg.hm,
@@ -2090,7 +2100,7 @@ blockquote,
 }
 
 /* The active tab of the bottom bar: a red pencil underline */
-.tabs a.active {
+.tabs a.active:where(.hm-ready) {
   background: none;
 }
 .tabs a.active > svg.hm {
@@ -2098,14 +2108,14 @@ blockquote,
 }
 
 /* Form fields: the frame is laid over them */
-.select,
-.textarea,
-.input {
+.select:where(.hm-ready),
+.textarea:where(.hm-ready),
+.input:where(.hm-ready) {
   border-color: transparent;
 }
-.select:focus,
-.textarea:focus,
-.input:focus {
+.select:where(.hm-ready):focus,
+.textarea:where(.hm-ready):focus,
+.input:where(.hm-ready):focus {
   border-color: transparent;
   box-shadow: none;
 }

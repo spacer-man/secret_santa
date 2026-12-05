@@ -1,5 +1,5 @@
-import { Component, computed, inject, input, output, signal } from '@angular/core';
-import { ShopCategory, ShopItem } from '../../core/api';
+import { Component, OnDestroy, computed, inject, input, output, signal } from '@angular/core';
+import { ShopCategory, ShopItem, ShopSet } from '../../core/api';
 import { I18n, Key } from '../../core/i18n';
 import { ShopState } from '../../core/shop';
 import { Store } from '../../core/store';
@@ -33,8 +33,8 @@ const rank = (it: ShopItem): number => (it.friends ? 1e6 + it.friends : 0);
       <span
         class="shop-tab-mark"
         [class.to-right]="markRight()"
-        [style.left]="markEdge(mark().lo)"
-        [style.right]="markEdge(2 - mark().hi)"
+        [style.--mark-l]="markPct(mark().lo)"
+        [style.--mark-r]="markPct(2 - mark().hi)"
       ></span>
       @for (tab of tabs; track tab.key; let i = $index) {
         <button
@@ -51,19 +51,29 @@ const rank = (it: ShopItem): number => (it.friends ? 1e6 + it.friends : 0);
     </div>
 
     @if (shop.data()) {
-      <!-- Pages of the shop: a new tab turns the page over -->
+      <!-- Pages of the shop: all tabs stay mounted so switching pages never rebuilds SVG cards -->
       <div class="shop-pages" [class.back]="pageBack()" [style.--page-ms.ms]="pageMs">
-        @for (cat of [category()]; track cat) {
-          <div class="shop-page" animate.enter="page-in" animate.leave="page-out">
+        @for (tab of tabs; track tab.key) {
+          @if (mounted()[tab.key]) {
+            @let cat = tab.key;
+            @let pane = byCat()[cat];
+            @let off = cat !== category() && cat !== leaving();
+            <div
+              class="shop-page"
+              [class.page-in]="entering() === cat"
+              [class.page-out]="leaving() === cat"
+              [class.is-off]="off"
+              [attr.aria-hidden]="off ? 'true' : null"
+            >
             @if (cat === 'figure' && !canPlace()) {
               <p class="small muted">{{ i18n.t('no3dPlace') }}</p>
             }
             <div class="shop-grid">
-              @for (it of list(); track it.key) {
+              @for (it of pane.list; track it.key) {
                 <div class="shop-card" [attr.data-rarity]="it.rarity" [class.owned]="it.owned">
                   <div class="card-icon">
                     @if (shop.image(it.key); as src) {
-                      <img [src]="src" alt="" loading="lazy" />
+                      <img [src]="src" alt="" />
                     } @else {
                       {{ shop.icon(it.key) }}
                     }
@@ -159,7 +169,7 @@ const rank = (it: ShopItem): number => (it.friends ? 1e6 + it.friends : 0);
               }
             </div>
 
-            @for (set of sets(); track set.key) {
+            @for (set of pane.sets; track set.key) {
               <div class="shop-set" [class.done]="set.done">
                 <div class="set-head">
                   <b>{{ setName(set.key) }}</b>
@@ -169,7 +179,7 @@ const rank = (it: ShopItem): number => (it.friends ? 1e6 + it.friends : 0);
                   @for (key of set.items; track key) {
                     <span [class.have]="shop.item(key)?.owned" [title]="shop.name(key)">
                       @if (shop.image(key); as src) {
-                        <img [src]="src" alt="" loading="lazy" />
+                        <img [src]="src" alt="" />
                       } @else {
                         {{ shop.icon(key) }}
                       }
@@ -183,6 +193,7 @@ const rank = (it: ShopItem): number => (it.friends ? 1e6 + it.friends : 0);
             }
             <p class="small muted">{{ i18n.t('shopHint') }}</p>
           </div>
+          }
         }
       </div>
     } @else {
@@ -242,24 +253,29 @@ const rank = (it: ShopItem): number => (it.friends ? 1e6 + it.friends : 0);
         transition-delay: 0s;
       }
     }
-    /* Edges of the mark move one after another: the leading one first, the other catches up */
+    /* Edges of the mark move one after another: the leading one first, the other catches up.
+       Clipping a constant-width mark avoids rebuilding its ink SVG on every animation frame. */
     .shop-tab-mark {
       position: absolute;
       z-index: 0;
       top: 0.25rem;
       bottom: 0.25rem;
+      left: 0.25rem;
+      right: 0.25rem;
+      clip-path: inset(-18px var(--mark-r) -18px var(--mark-l));
     }
     .shop-tab-mark.to-right {
       transition:
-        right calc(var(--tab-ms) * 0.55) cubic-bezier(0.3, 0, 0.2, 1),
-        left calc(var(--tab-ms) * 0.55) cubic-bezier(0.5, 0, 0.3, 1) calc(var(--tab-ms) * 0.45);
+        --mark-r calc(var(--tab-ms) * 0.55) cubic-bezier(0.3, 0, 0.2, 1),
+        --mark-l calc(var(--tab-ms) * 0.55) cubic-bezier(0.5, 0, 0.3, 1) calc(var(--tab-ms) * 0.45);
     }
     .shop-tab-mark:not(.to-right) {
       transition:
-        left calc(var(--tab-ms) * 0.55) cubic-bezier(0.3, 0, 0.2, 1),
-        right calc(var(--tab-ms) * 0.55) cubic-bezier(0.5, 0, 0.3, 1) calc(var(--tab-ms) * 0.45);
+        --mark-l calc(var(--tab-ms) * 0.55) cubic-bezier(0.3, 0, 0.2, 1),
+        --mark-r calc(var(--tab-ms) * 0.55) cubic-bezier(0.5, 0, 0.3, 1) calc(var(--tab-ms) * 0.45);
     }
     .shop-pages {
+      position: relative;
       display: grid;
     }
     .shop-page {
@@ -268,6 +284,18 @@ const rank = (it: ShopItem): number => (it.friends ? 1e6 + it.friends : 0);
       flex-direction: column;
       gap: 0.6rem;
       min-width: 0;
+      contain: layout style;
+    }
+    .shop-page.is-off {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 100%;
+      overflow: hidden;
+      visibility: hidden;
+      pointer-events: none;
+      z-index: -1;
     }
     /* A swipe between screens, as on a phone: both pages move side by side, flat, with the same
        easing (the sheet clips them at its edges) */
@@ -330,6 +358,7 @@ const rank = (it: ShopItem): number => (it.friends ? 1e6 + it.friends : 0);
       padding: 0.8rem 0.5rem 0.6rem;
       /* The frame (in the colour of the rarity) is drawn by hand: core/handmade.ts */
       min-width: 0;
+      contain: layout style;
     }
     .shop-card[data-rarity='rare'] {
       --accent: var(--rarity-rare);
@@ -396,8 +425,9 @@ const rank = (it: ShopItem): number => (it.friends ? 1e6 + it.friends : 0);
     }
     .card-btn.price,
     .card-btn.primary {
-      /* The block of ink is drawn by hand */
+      /* The block of ink is drawn by hand; keep CSS fallback so labels are never blank */
       color: var(--on-stamp);
+      background: var(--buy);
       border-color: transparent;
     }
     .card-btn.quiet {
@@ -495,7 +525,7 @@ const rank = (it: ShopItem): number => (it.friends ? 1e6 + it.friends : 0);
     }
   `,
 })
-export class ShopSheet {
+export class ShopSheet implements OnDestroy {
   protected readonly i18n = inject(I18n);
   protected readonly shop = inject(ShopState);
   private readonly tg = inject(Telegram);
@@ -512,6 +542,15 @@ export class ShopSheet {
   protected readonly tabMs = TUNING.shopTabMs;
   protected readonly pageMs = TUNING.shopPageMs;
   protected readonly category = signal<ShopCategory>('figure');
+  protected readonly mounted = signal<Record<ShopCategory, boolean>>({
+    figure: true,
+    lights: false,
+    weather: false,
+  });
+  protected readonly leaving = signal<ShopCategory | null>(null);
+  protected readonly entering = signal<ShopCategory | null>(null);
+  private swipeTimer = 0;
+  private readonly idleCleanups: (() => void)[] = [];
   /** The tab under the mouse: the mark leans towards it */
   protected readonly hoverTab = signal<number | null>(null);
   /** The page turned back (to a tab on the left) */
@@ -530,22 +569,44 @@ export class ShopSheet {
   protected readonly confirming = signal<string | null>(null);
 
   protected readonly friends = computed(() => this.shop.data()?.friends ?? 0);
-  protected readonly list = computed(() =>
-    this.shop
-      .items()
-      .filter((i) => i.category === this.category())
-      // Buyable by price first, milestone gifts at the end
-      .sort((a, b) => rank(a) - rank(b) || a.price - b.price),
+  protected readonly byCat = computed<Record<ShopCategory, { list: ShopItem[]; sets: ShopSet[] }>>(
+    () => {
+      const items = this.shop.items();
+      const allSets = this.shop.data()?.sets ?? [];
+      const pack = (cat: ShopCategory) => ({
+        list: items
+          .filter((i) => i.category === cat)
+          // Buyable by price first, milestone gifts at the end
+          .sort((a, b) => rank(a) - rank(b) || a.price - b.price),
+        sets: allSets.filter((s) => s.items.some((key) => this.shop.item(key)?.category === cat)),
+      });
+      return { figure: pack('figure'), lights: pack('lights'), weather: pack('weather') };
+    },
   );
-  protected readonly sets = computed(() => {
-    const cat = this.category();
-    return (this.shop.data()?.sets ?? []).filter((s) =>
-      s.items.some((key) => this.shop.item(key)?.category === cat),
-    );
-  });
 
   constructor() {
     this.shop.load();
+    this.shop.preloadImages();
+    const afterIdle = (fn: () => void, ms: number) => {
+      if (typeof requestIdleCallback === 'function') {
+        const id = requestIdleCallback(fn, { timeout: ms });
+        this.idleCleanups.push(() => cancelIdleCallback(id));
+      } else {
+        const id = window.setTimeout(fn, ms);
+        this.idleCleanups.push(() => clearTimeout(id));
+      }
+    };
+    afterIdle(() => {
+      this.mounted.update((m) => (m.lights ? m : { ...m, lights: true }));
+      afterIdle(() => {
+        this.mounted.update((m) => (m.weather ? m : { ...m, weather: true }));
+      }, 250);
+    }, 200);
+  }
+
+  ngOnDestroy(): void {
+    window.clearTimeout(this.swipeTimer);
+    this.idleCleanups.forEach((fn) => fn());
   }
 
   protected f(key: Key, value: number): string {
@@ -576,9 +637,9 @@ export class ShopSheet {
     return keys.filter((k) => this.shop.item(k)?.owned).length;
   }
 
-  /** Left / right inset of the mark for `n` tabs from that edge (3 equal tabs, see the CSS) */
-  protected markEdge(n: number): string {
-    return `calc(0.25rem + ${n.toFixed(3)} * (100% - 0.1rem) / 3)`;
+  /** Inset percentage of the mark for `n` tabs from that edge (3 equal tabs, see the CSS) */
+  protected markPct(n: number): string {
+    return `${((n * 100) / 3).toFixed(3)}%`;
   }
 
   protected hover(e: PointerEvent, i: number): void {
@@ -592,10 +653,18 @@ export class ShopSheet {
     const to = TABS.findIndex((t) => t.key === tab);
     if (to === from) return;
     this.tg.haptic('light');
+    this.mounted.update((m) => (m[tab] ? m : { ...m, [tab]: true }));
+    window.clearTimeout(this.swipeTimer);
+    this.leaving.set(TABS[from].key);
+    this.entering.set(tab);
     this.markRight.set(to > from);
     this.pageBack.set(to < from);
     this.category.set(tab);
     this.confirming.set(null);
+    this.swipeTimer = window.setTimeout(() => {
+      this.leaving.set(null);
+      this.entering.set(null);
+    }, this.pageMs);
   }
 
   protected ask(it: ShopItem): void {

@@ -97,6 +97,7 @@ function readSeen(): Record<string, string> | null {
                 [snowfall]="shownSnow()"
                 [daytime]="daytime.sun()"
                 [cabinLights]="shownLights()"
+                [paused]="sheet()?.kind === 'shop' || sheet()?.kind === 'wallet'"
                 (cabinClick)="openLights()"
                 (padClick)="openPad($event)"
                 (focused)="cornerFocused.set(true)"
@@ -704,6 +705,17 @@ export class TreePanel {
   constructor() {
     this.load();
     this.shop.load();
+    this.warmUpShop();
+  }
+
+  /** Prefetches the lazy shop chunk and thumbnails once the main thread is idle */
+  private warmUpShop(): void {
+    const run = () => {
+      void import('./shop-sheet');
+      this.shop.preloadImages();
+    };
+    if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: 2500 });
+    else setTimeout(run, 800);
   }
 
   async load(): Promise<void> {

@@ -17,7 +17,7 @@ import {
   Router,
 } from '@angular/router';
 import { filter } from 'rxjs';
-import { paperRollGraphic } from './handmade';
+import { paperRollGraphic, Handmade } from './handmade';
 import { CrumpleOverlay, createCrumpleOverlay } from './paper-crumple';
 
 const ROLL_MS = 260;
@@ -82,6 +82,11 @@ function clipTop(ov: number, bottomPx: number): string {
   return ov > 0
     ? `inset(${-ov}px ${-ov}px ${bottomPx.toFixed(1)}px ${-ov}px)`
     : `inset(0px 0px ${bottomPx.toFixed(1)}px 0px)`;
+}
+
+function clipTopVis(ov: number, visH: number): string {
+  const bot = `calc(100% - ${Math.max(0, visH).toFixed(1)}px)`;
+  return ov > 0 ? `inset(${-ov}px ${-ov}px ${bot} ${-ov}px)` : `inset(0px 0px ${bot} 0px)`;
 }
 
 function clipBottomSide(ov: number, topPx: number): string {
@@ -151,6 +156,8 @@ function animateRoll(spec: RollSpec): () => void {
     }
 
     el.style.willChange = side === 'pop' ? 'transform, opacity' : 'clip-path';
+    el.style.pointerEvents = 'none';
+    el.classList.add('hm-frozen');
     if (backdrop) {
       if (dir === 'in') {
         backdrop.style.opacity = '0';
@@ -330,25 +337,22 @@ function animateRoll(spec: RollSpec): () => void {
       onResizeBox = syncTopBox;
 
       apply = (p: number) => {
-        const ch = cur.height || h;
         const topEdge = Math.max(cur.top, 0);
         const botEdge = Math.max(topEdge, Math.min(cur.bottom, vh - (spec.bottomInset ?? 0)));
         const yStart = dir === 'out' ? botEdge : topEdge;
         const yEnd = dir === 'out' ? topEdge : botEdge;
         const e = dir === 'out' ? easeInOut(p) : easeOutCubic(p);
         const y = yStart + (yEnd - yStart) * e;
-        const clipBot = Math.max(0, ch - (y - cur.top));
+        const visH = Math.max(0, y - cur.top);
         const scaleY = dir === 'out' ? 0.65 + 0.45 * e : 1.1 - 0.55 * e;
         const rollTop =
           dir === 'out'
             ? Math.max(yEnd, y - 10 * e)
             : Math.max(yStart, y - 8 * (1 - 0.35 * e));
         el.style.clipPath =
-          p >= 1 && dir === 'out'
-            ? clipTop(overshoot, ch + overshoot + 8)
-            : p === 0 && dir === 'in' && overshoot <= 0
-              ? 'inset(0px 0px 100% 0px)'
-              : clipTop(overshoot, clipBot);
+          (p >= 1 && dir === 'out') || (p === 0 && dir === 'in' && overshoot <= 0)
+            ? 'inset(0px 0px 100% 0px)'
+            : clipTopVis(overshoot, visH);
         topRoll.style.transform = `translate3d(${xTx}, ${rollTop.toFixed(1)}px, 0) scaleY(${scaleY.toFixed(2)})`;
         topRoll.style.opacity =
           dir === 'out'
@@ -427,14 +431,29 @@ function animateRoll(spec: RollSpec): () => void {
 @Injectable({ providedIn: 'root' })
 export class PageRoll {
   private readonly router = inject(Router);
+  private readonly handmade = inject(Handmade);
   readonly rolling = signal(false);
 
   private pageEl?: HTMLElement;
   private rollEl?: HTMLElement;
   private cancelPageAnim?: () => void;
   private seq = 0;
+  private activeRolls = 0;
+  private releasePageRoll?: () => void;
   private waitingForIn = false;
   private readonly activeOverlays = new WeakMap<HTMLElement, () => void>();
+
+  private trackRoll(): () => void {
+    let released = false;
+    const resumeHm = this.handmade.pause();
+    if (++this.activeRolls === 1) this.rolling.set(true);
+    return () => {
+      if (released) return;
+      released = true;
+      resumeHm();
+      if (this.activeRolls > 0 && --this.activeRolls === 0) this.rolling.set(false);
+    };
+  }
 
   constructor() {
     this.router.events
@@ -478,8 +497,10 @@ export class PageRoll {
     }
     const z = (Number(getComputedStyle(el).zIndex) || 31) + 1;
     const roll = side === 'pop' ? null : createRollDom(z, side);
+    const releaseRoll = this.trackRoll();
     let stopped = false;
     const clearStyles = () => {
+      el.classList.remove('hm-frozen');
       el.style.clipPath = '';
       el.style.transform = '';
       el.style.opacity = '';
@@ -506,6 +527,7 @@ export class PageRoll {
         this.activeOverlays.delete(el);
         roll?.remove();
         clearStyles();
+        releaseRoll();
       },
     });
     this.activeOverlays.set(el, () => {
@@ -514,6 +536,7 @@ export class PageRoll {
       cancel();
       roll?.remove();
       clearStyles();
+      releaseRoll();
     });
   }
 
@@ -530,6 +553,7 @@ export class PageRoll {
 
     const z = (Number(getComputedStyle(el).zIndex) || 31) + 1;
     const roll = side === 'pop' ? null : createRollDom(z, side);
+    const releaseRoll = this.trackRoll();
     return new Promise<void>((resolve) => {
       let settled = false;
       const done = () => {
@@ -537,12 +561,14 @@ export class PageRoll {
         settled = true;
         this.activeOverlays.delete(el);
         roll?.remove();
+        el.classList.remove('hm-frozen');
         el.style.pointerEvents = '';
         el.style.clipPath = '';
         el.style.transform = '';
         el.style.opacity = '';
         el.style.willChange = '';
         el.style.visibility = 'hidden';
+        releaseRoll();
         resolve();
       };
       const cancel = animateRoll({
@@ -569,6 +595,7 @@ export class PageRoll {
       this.activeOverlays.delete(el);
       cancel();
     }
+    el.classList.remove('hm-frozen');
     el.style.pointerEvents = '';
     el.style.clipPath = '';
     el.style.transform = '';
@@ -588,7 +615,7 @@ export class PageRoll {
     this.waitingForIn = false;
 
     const tabsH = document.querySelector('.tabs')?.getBoundingClientRect().height ?? 0;
-    this.rolling.set(true);
+    this.releasePageRoll ??= this.trackRoll();
 
     return new Promise<void>((resolve) => {
       let resolved = false;
@@ -655,8 +682,10 @@ export class PageRoll {
   private reset(): void {
     this.cancelPageAnim?.();
     this.cancelPageAnim = undefined;
-    this.rolling.set(false);
+    this.releasePageRoll?.();
+    this.releasePageRoll = undefined;
     if (this.pageEl) {
+      this.pageEl.classList.remove('hm-frozen');
       this.pageEl.style.clipPath = '';
       this.pageEl.style.willChange = '';
       this.pageEl.style.pointerEvents = '';

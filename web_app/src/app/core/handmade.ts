@@ -1272,8 +1272,15 @@ function toothMask(name: string, field: Float32Array, min: number): void {
 @Injectable({ providedIn: 'root' })
 export class Handmade {
   private readonly drawings = new Map<HTMLElement, Drawing>();
+  private pauseCount = 0;
+  private frozenScan = false;
+  private readonly frozenResizes = new Set<HTMLElement>();
   // Redraw on the next frame: changing the drawing inside the callback makes the observer loop
   private readonly resizes = new ResizeObserver((entries) => {
+    if (this.pauseCount > 0) {
+      for (const e of entries) this.frozenResizes.add(e.target as HTMLElement);
+      return;
+    }
     requestAnimationFrame(() => this.redrawBatch(entries.map((e) => e.target as HTMLElement)));
   });
   private observer?: MutationObserver;
@@ -1339,7 +1346,54 @@ export class Handmade {
     else setTimeout(buildGrain, 120);
   }
 
+  /**
+   * Freezes idle button pre-rendering, boiling WAAPI layers, and resize/DOM rescans while a
+   * scroll roll or crumple transition is actively animating. Returns an idempotent resume callback.
+   */
+  pause(): () => void {
+    let released = false;
+    if (++this.pauseCount === 1) {
+      if (this.queued) {
+        this.queued = false;
+        this.scan();
+      }
+      for (const d of this.drawings.values()) {
+        d.boiling?.forEach((a) => a.pause());
+      }
+    }
+    return () => {
+      if (released) return;
+      released = true;
+      if (this.pauseCount > 0 && --this.pauseCount === 0) {
+        for (const d of this.drawings.values()) {
+          d.boiling?.forEach((a) => {
+            if (a.playState === 'paused') a.play();
+          });
+        }
+        if (this.frozenScan) {
+          this.frozenScan = false;
+          this.schedule();
+        }
+        if (this.frozenResizes.size) {
+          const els = Array.from(this.frozenResizes);
+          this.frozenResizes.clear();
+          requestAnimationFrame(() => {
+            if (this.pauseCount === 0) this.redrawBatch(els);
+          });
+        }
+        if (this.pending.size && !this.idleQueued) {
+          const el = this.pending.values().next().value;
+          if (el) this.ahead(el);
+        }
+      }
+    };
+  }
+
   private schedule(): void {
+    if (this.pauseCount > 0) {
+      this.frozenScan = true;
+      return;
+    }
     if (this.queued) return;
     this.queued = true;
     // Draw in a microtask before the browser paints newly inserted buttons/cards
@@ -1563,6 +1617,10 @@ export class Handmade {
     if (this.idleQueued) return;
     this.idleQueued = true;
     const work = (deadline: { timeRemaining(): number }) => {
+      if (this.pauseCount > 0) {
+        this.idleQueued = false;
+        return;
+      }
       let done = 0;
       for (const target of this.pending) {
         if (done >= 2 || deadline.timeRemaining() < 6) break;

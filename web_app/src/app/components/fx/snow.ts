@@ -66,6 +66,10 @@ const LAYERS = [
         transform: translateX(var(--sway));
       }
     }
+    :host.hm-frozen .sway,
+    :host.hm-frozen canvas {
+      animation-play-state: paused !important;
+    }
     @media (prefers-reduced-motion: reduce) {
       .snow {
         display: none;

@@ -3499,6 +3499,13 @@ svg.hm.hm-free {
     width: min(36rem, calc(100% - 0.9rem));
   }
 }
+.hm-frozen,
+.hm-frozen *,
+.hm-frozen *::before,
+.hm-frozen *::after {
+  animation-play-state: paused !important;
+  transition: none !important;
+}
 :root[data-theme='dark'] .paper-roll::after {
   background: linear-gradient(to bottom, rgba(0, 0, 0, 0.45), transparent);
 }

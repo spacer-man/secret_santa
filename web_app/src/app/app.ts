@@ -1,4 +1,13 @@
-import { Component, ElementRef, afterNextRender, computed, effect, inject, signal, viewChild } from '@angular/core';
+import {
+  Component,
+  ElementRef,
+  afterNextRender,
+  computed,
+  effect,
+  inject,
+  signal,
+  viewChild,
+} from '@angular/core';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { filter } from 'rxjs';
 import { I18n } from './core/i18n';
@@ -17,7 +26,7 @@ import { SheetHost } from './components/sheet-host';
   selector: 'app-root',
   imports: [RouterOutlet, RouterLink, RouterLinkActive, Snow, MascotGuide, SheetHost],
   template: `
-    <snow />
+    <snow [class.hm-frozen]="pageRoll.rolling()" />
     <main #pageEl class="page" [class.with-tabs]="showTabs()">
       <div class="sheet-pins">
         <button
@@ -74,7 +83,7 @@ import { SheetHost } from './components/sheet-host';
       <div class="toast" role="status">{{ toast }}</div>
     }
 
-    <mascot-guide [route]="currentRoute()" [active]="showTabs()" />
+    <mascot-guide [class.hm-frozen]="pageRoll.rolling()" [route]="currentRoute()" [active]="showTabs()" />
     <app-sheet-host />
   `,
 })
@@ -84,7 +93,7 @@ export class App {
   protected readonly sheets = inject(SheetPages);
   private readonly tg = inject(Telegram);
   private readonly router = inject(Router);
-  private readonly pageRoll = inject(PageRoll);
+  protected readonly pageRoll = inject(PageRoll);
 
   private readonly pageEl = viewChild.required<ElementRef<HTMLElement>>('pageEl');
   private readonly rollEl = viewChild.required<ElementRef<HTMLElement>>('rollEl');

@@ -1,8 +1,9 @@
-import { Component, ElementRef, afterNextRender, computed, inject, signal, viewChild } from '@angular/core';
+import { Component, ElementRef, afterNextRender, computed, effect, inject, signal, viewChild } from '@angular/core';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { filter } from 'rxjs';
 import { I18n } from './core/i18n';
 import { PageRoll } from './core/page-roll';
+import { SheetPages } from './core/sheet-pages';
 import { Store } from './core/store';
 import { Telegram } from './core/telegram';
 import { Handmade } from './core/handmade';
@@ -10,10 +11,11 @@ import { Theme } from './core/theme';
 import { Install } from './core/install';
 import { Snow } from './components/fx/snow';
 import { MascotGuide } from './components/mascot/mascot-guide';
+import { SheetHost } from './components/sheet-host';
 
 @Component({
   selector: 'app-root',
-  imports: [RouterOutlet, RouterLink, RouterLinkActive, Snow, MascotGuide],
+  imports: [RouterOutlet, RouterLink, RouterLinkActive, Snow, MascotGuide, SheetHost],
   template: `
     <snow />
     <main #pageEl class="page" [class.with-tabs]="showTabs()">
@@ -30,8 +32,8 @@ import { MascotGuide } from './components/mascot/mascot-guide';
           <button
             type="button"
             class="theme-toggle icon-btn pin-tag"
-            [class.active]="currentRoute() === '/settings'"
-            [attr.aria-pressed]="currentRoute() === '/settings'"
+            [class.active]="sheets.active() === 'settings'"
+            [attr.aria-pressed]="sheets.active() === 'settings'"
             [attr.aria-label]="i18n.t('settings')"
             [title]="i18n.t('settings')"
             (click)="toggleSettings()"
@@ -73,11 +75,13 @@ import { MascotGuide } from './components/mascot/mascot-guide';
     }
 
     <mascot-guide [route]="currentRoute()" [active]="showTabs()" />
+    <app-sheet-host />
   `,
 })
 export class App {
   protected readonly i18n = inject(I18n);
   protected readonly store = inject(Store);
+  protected readonly sheets = inject(SheetPages);
   private readonly tg = inject(Telegram);
   private readonly router = inject(Router);
   private readonly pageRoll = inject(PageRoll);
@@ -88,7 +92,6 @@ export class App {
   protected readonly theme = inject(Theme);
   protected readonly showTabs = signal(false);
   protected readonly currentRoute = signal('/');
-  private backRoute = '/';
   protected readonly themeIcon = computed(() =>
     this.theme.mode() === 'auto' ? '◐' : this.theme.mode() === 'light' ? '☀' : '☾',
   );
@@ -115,14 +118,22 @@ export class App {
     this.router.events.pipe(filter((e) => e instanceof NavigationEnd)).subscribe((e) => {
       const path = (e as NavigationEnd).urlAfterRedirects.split(/[?#]/)[0];
       this.currentRoute.set(path);
-      if (path !== '/settings') this.backRoute = path || '/';
+      if (this.sheets.active()) void this.sheets.close(true);
       this.showTabs.set(
         !this.store.me()?.deleted &&
           (!['/login', '/register', '/deleted'].includes(path) || this.store.registered()),
       );
+    });
+
+    effect(() => {
+      const overlay = this.sheets.active();
+      const path = this.currentRoute();
       this.hideBack();
-      this.hideBack =
-        path === '/' ? () => {} : this.tg.backButton(() => this.router.navigateByUrl('/'));
+      this.hideBack = overlay
+        ? this.tg.backButton(() => void this.sheets.close())
+        : path === '/'
+          ? () => {}
+          : this.tg.backButton(() => this.router.navigateByUrl('/'));
     });
 
     // Deep link from the bot: t.me/<bot>/<app>?startapp=inbox
@@ -130,7 +141,7 @@ export class App {
   }
 
   protected toggleSettings(): void {
-    const target = this.currentRoute() === '/settings' ? this.backRoute : '/settings';
-    void this.router.navigateByUrl(target);
+    if (this.sheets.active() === 'settings') void this.sheets.close();
+    else this.sheets.open('settings');
   }
 }

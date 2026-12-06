@@ -22,12 +22,18 @@ import { paperRollGraphic } from './handmade';
 const ROLL_UP_MS = 210;
 const ROLL_DOWN_MS = 260;
 
-export type RollSide = 'top' | 'left' | 'right';
+export type RollSide = 'top' | 'bottom' | 'left' | 'right' | 'pop';
 
 const easeInOut = (p: number): number =>
   p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
 
 const easeOutCubic = (p: number): number => 1 - Math.pow(1 - p, 3);
+
+const easeOutBack = (p: number): number => {
+  const c1 = 1.6;
+  const c3 = c1 + 1;
+  return 1 + c3 * Math.pow(p - 1, 3) + c1 * Math.pow(p - 1, 2);
+};
 
 function createRollDom(zIndex: number, side: RollSide): HTMLElement {
   const roll = document.createElement('div');
@@ -44,9 +50,10 @@ function createRollDom(zIndex: number, side: RollSide): HTMLElement {
 }
 
 function syncRollVisual(roll: HTMLElement, side: RollSide, w: number, h: number): void {
+  roll.classList.toggle('side-bottom', side === 'bottom');
   roll.classList.toggle('side-left', side === 'left');
   roll.classList.toggle('side-right', side === 'right');
-  const orientation = side === 'top' ? 'horizontal' : 'vertical';
+  const orientation = side === 'left' || side === 'right' ? 'vertical' : 'horizontal';
   const key = `${Math.round(w)}x${Math.round(h)}:${orientation}`;
   if (roll.dataset['gfxKey'] === key) return;
   roll.dataset['gfxKey'] = key;
@@ -58,7 +65,7 @@ function syncRollVisual(roll: HTMLElement, side: RollSide, w: number, h: number)
     ink.className = 'paper-roll-ink';
     roll.append(ink);
   }
-  const seed = side === 'right' ? 41 : side === 'left' ? 37 : 23;
+  const seed = side === 'right' ? 41 : side === 'left' ? 37 : side === 'bottom' ? 29 : 23;
   const { clipPath, svg } = paperRollGraphic(w, h, orientation, seed);
   if (core) core.style.clipPath = clipPath;
   ink.innerHTML = svg;
@@ -66,7 +73,7 @@ function syncRollVisual(roll: HTMLElement, side: RollSide, w: number, h: number)
 
 interface RollSpec {
   el: HTMLElement;
-  roll: HTMLElement;
+  roll?: HTMLElement | null;
   dir: 'in' | 'out';
   side: RollSide;
   duration: number;
@@ -81,6 +88,12 @@ function clipTop(ov: number, bottomPx: number): string {
   return ov > 0
     ? `inset(${-ov}px ${-ov}px ${bottomPx.toFixed(1)}px ${-ov}px)`
     : `inset(0px 0px ${bottomPx.toFixed(1)}px 0px)`;
+}
+
+function clipBottomSide(ov: number, topPx: number): string {
+  return ov > 0
+    ? `inset(${topPx.toFixed(1)}px ${-ov}px ${-ov}px ${-ov}px)`
+    : `inset(${topPx.toFixed(1)}px 0px 0px 0px)`;
 }
 
 function clipLeft(ov: number, rightPx: number): string {
@@ -131,7 +144,7 @@ function animateRoll(spec: RollSpec): () => void {
       return;
     }
 
-    el.style.willChange = 'clip-path';
+    el.style.willChange = side === 'pop' ? 'transform, opacity' : 'clip-path';
     if (backdrop) {
       if (dir === 'in') {
         backdrop.style.opacity = '0';
@@ -143,16 +156,30 @@ function animateRoll(spec: RollSpec): () => void {
     }
 
     let apply: (p: number) => void;
-    if (side === 'left' || side === 'right') {
+    if (side === 'pop') {
+      apply = (p: number) => {
+        if (dir === 'in') {
+          const s = 0.06 + 0.94 * easeOutBack(p);
+          el.style.transform = `scale(${s.toFixed(3)})`;
+          el.style.opacity = String(Math.min(1, p * 2.8));
+        } else {
+          const e = easeInOut(p);
+          const s = Math.max(0.05, 1 - 0.95 * e);
+          el.style.transform = `scale(${s.toFixed(3)})`;
+          el.style.opacity = String(Math.max(0, 1 - p * 1.15));
+        }
+      };
+    } else if (side === 'left' || side === 'right') {
+      const sideRoll = roll!;
       // Top cap protrudes slightly above the card to look three-dimensional, and the coiled bottom
       // sits just below the card border so pencil strokes stay tucked cleanly behind the scroll.
       const topExtra = 8;
       const bottomExtra = 5;
-      roll.style.left = '0px';
-      roll.style.width = '';
+      sideRoll.style.left = '0px';
+      sideRoll.style.width = '';
       let lastTop = -1;
       let lastH = -1;
-      const rw = roll.getBoundingClientRect().width || 26;
+      const rw = sideRoll.getBoundingClientRect().width || 26;
       const syncSideBox = (r: DOMRect) => {
         if (r.height <= 0) return;
         const rTop = r.top - topExtra;
@@ -160,9 +187,9 @@ function animateRoll(spec: RollSpec): () => void {
         if (Math.abs(rTop - lastTop) > 0.4 || Math.abs(rH - lastH) > 0.4) {
           lastTop = rTop;
           lastH = rH;
-          roll.style.top = `${rTop.toFixed(1)}px`;
-          roll.style.height = `${rH.toFixed(1)}px`;
-          syncRollVisual(roll, side, rw, rH);
+          sideRoll.style.top = `${rTop.toFixed(1)}px`;
+          sideRoll.style.height = `${rH.toFixed(1)}px`;
+          syncRollVisual(sideRoll, side, rw, rH);
         }
       };
       syncSideBox(rect);
@@ -190,8 +217,57 @@ function animateRoll(spec: RollSpec): () => void {
           p >= 1 && dir === 'out'
             ? clipFn(overshoot, cw + overshoot + 8)
             : clipFn(overshoot, clipPx);
-        roll.style.transform = `translate3d(${rollLeft.toFixed(1)}px, 0px, 0) scaleX(${scaleX.toFixed(2)})`;
-        roll.style.opacity =
+        sideRoll.style.transform = `translate3d(${rollLeft.toFixed(1)}px, 0px, 0) scaleX(${scaleX.toFixed(2)})`;
+        sideRoll.style.opacity =
+          dir === 'out'
+            ? p > 0.85
+              ? String(Math.max(0, 1 - (p - 0.85) / 0.15))
+              : String(0.9 + 0.1 * e)
+            : p > 0.8
+              ? String(Math.max(0, 1 - (p - 0.8) / 0.2))
+              : '1';
+      };
+    } else if (side === 'bottom') {
+      const sideRoll = roll!;
+      sideRoll.style.top = '0px';
+      sideRoll.style.height = '';
+      let lastLeft = -1;
+      let lastW = -1;
+      const rh = sideRoll.getBoundingClientRect().height || 26;
+      const syncBottomBox = (r: DOMRect) => {
+        if (r.width <= 0) return;
+        if (Math.abs(r.left - lastLeft) > 0.4 || Math.abs(r.width - lastW) > 0.4) {
+          lastLeft = r.left;
+          lastW = r.width;
+          sideRoll.style.left = `${r.left.toFixed(1)}px`;
+          sideRoll.style.width = `${r.width.toFixed(1)}px`;
+          syncRollVisual(sideRoll, 'bottom', r.width, rh);
+        }
+      };
+      syncBottomBox(rect);
+
+      apply = (p: number) => {
+        const cur = el.getBoundingClientRect();
+        const ch = cur.height || h;
+        syncBottomBox(cur);
+        const topEdge = Math.max(cur.top, 0);
+        const botEdge = Math.max(topEdge, Math.min(cur.bottom, vh - (spec.bottomInset ?? 0)));
+        const yStart = dir === 'out' ? topEdge : botEdge;
+        const yEnd = dir === 'out' ? botEdge : topEdge;
+        const e = dir === 'out' ? easeInOut(p) : easeOutCubic(p);
+        const y = yStart + (yEnd - yStart) * e;
+        const clipTopPx = Math.max(0, y - cur.top);
+        const scaleY = dir === 'out' ? 0.65 + 0.45 * e : 1.1 - 0.55 * e;
+        const rollTop =
+          dir === 'out'
+            ? Math.min(yEnd - rh * 0.65, y - rh * 0.55 + 4 * e)
+            : Math.min(yStart - rh * 0.75, y - rh * 0.55 - 4 * (1 - e));
+        el.style.clipPath =
+          p >= 1 && dir === 'out'
+            ? clipBottomSide(overshoot, ch + overshoot + 8)
+            : clipBottomSide(overshoot, clipTopPx);
+        sideRoll.style.transform = `translate3d(0px, ${rollTop.toFixed(1)}px, 0) scaleY(${scaleY.toFixed(2)})`;
+        sideRoll.style.opacity =
           dir === 'out'
             ? p > 0.85
               ? String(Math.max(0, 1 - (p - 0.85) / 0.15))
@@ -201,19 +277,20 @@ function animateRoll(spec: RollSpec): () => void {
               : '1';
       };
     } else {
+      const topRoll = roll!;
       const topEdge = Math.max(rect.top, 0);
       const botEdge = Math.max(topEdge, Math.min(rect.bottom, vh - (spec.bottomInset ?? 0)));
       const yStart = dir === 'out' ? botEdge : topEdge;
       const yEnd = dir === 'out' ? topEdge : botEdge;
       const xTx = centerX ? '-50%' : '0px';
       if (!centerX) {
-        roll.style.left = `${rect.left.toFixed(1)}px`;
-        roll.style.width = `${w.toFixed(1)}px`;
-        roll.style.top = '0px';
-        roll.style.height = '';
+        topRoll.style.left = `${rect.left.toFixed(1)}px`;
+        topRoll.style.width = `${w.toFixed(1)}px`;
+        topRoll.style.top = '0px';
+        topRoll.style.height = '';
       }
-      const rBox = roll.getBoundingClientRect();
-      syncRollVisual(roll, 'top', rBox.width || w, rBox.height || 26);
+      const rBox = topRoll.getBoundingClientRect();
+      syncRollVisual(topRoll, 'top', rBox.width || w, rBox.height || 26);
 
       apply = (p: number) => {
         const e = dir === 'out' ? easeInOut(p) : easeOutCubic(p);
@@ -226,8 +303,8 @@ function animateRoll(spec: RollSpec): () => void {
           p >= 1 && dir === 'out'
             ? clipTop(overshoot, h + overshoot + 8)
             : clipTop(overshoot, clipBot);
-        roll.style.transform = `translate3d(${xTx}, ${rollTop.toFixed(1)}px, 0) scaleY(${scaleY.toFixed(2)})`;
-        roll.style.opacity =
+        topRoll.style.transform = `translate3d(${xTx}, ${rollTop.toFixed(1)}px, 0) scaleY(${scaleY.toFixed(2)})`;
+        topRoll.style.opacity =
           dir === 'out'
             ? String(0.9 + 0.1 * e)
             : p > 0.8
@@ -255,12 +332,20 @@ function animateRoll(spec: RollSpec): () => void {
 
   if (dir === 'in') {
     el.style.pointerEvents = '';
-    el.style.clipPath =
-      side === 'right'
-        ? clipRight(overshoot, el.offsetWidth + overshoot || 9999)
-        : side === 'left'
-          ? clipLeft(overshoot, el.offsetWidth + overshoot || 9999)
-          : clipTop(overshoot, el.offsetHeight + overshoot || 9999);
+    if (side === 'pop') {
+      el.style.clipPath = '';
+      el.style.transform = 'scale(0.06)';
+      el.style.opacity = '0';
+    } else {
+      el.style.clipPath =
+        side === 'right'
+          ? clipRight(overshoot, el.offsetWidth + overshoot || 9999)
+          : side === 'left'
+            ? clipLeft(overshoot, el.offsetWidth + overshoot || 9999)
+            : side === 'bottom'
+              ? clipBottomSide(overshoot, el.offsetHeight + overshoot || 9999)
+              : clipTop(overshoot, el.offsetHeight + overshoot || 9999);
+    }
     const r = el.getBoundingClientRect();
     if (r.width > 0 && r.height > 0) {
       startLoop();
@@ -330,14 +415,18 @@ export class PageRoll {
     el.style.pointerEvents = '';
     if (this.reducedMotion()) {
       el.style.clipPath = '';
+      el.style.transform = '';
+      el.style.opacity = '';
       if (backdrop) backdrop.style.opacity = '';
       return;
     }
     const z = (Number(getComputedStyle(el).zIndex) || 31) + 1;
-    const roll = createRollDom(z, side);
+    const roll = side === 'pop' ? null : createRollDom(z, side);
     let stopped = false;
     const clearStyles = () => {
       el.style.clipPath = '';
+      el.style.transform = '';
+      el.style.opacity = '';
       el.style.willChange = '';
       el.style.pointerEvents = '';
       if (backdrop) {
@@ -350,7 +439,7 @@ export class PageRoll {
       roll,
       dir: 'in',
       side,
-      duration: ROLL_DOWN_MS,
+      duration: side === 'pop' ? 230 : ROLL_DOWN_MS,
       overshoot,
       centerX: false,
       backdrop,
@@ -358,7 +447,7 @@ export class PageRoll {
         if (stopped) return;
         stopped = true;
         this.activeOverlays.delete(el);
-        roll.remove();
+        roll?.remove();
         clearStyles();
       },
     });
@@ -366,7 +455,7 @@ export class PageRoll {
       if (stopped) return;
       stopped = true;
       cancel();
-      roll.remove();
+      roll?.remove();
       clearStyles();
     });
   }
@@ -383,15 +472,17 @@ export class PageRoll {
     if (this.reducedMotion()) return Promise.resolve();
 
     const z = (Number(getComputedStyle(el).zIndex) || 31) + 1;
-    const roll = createRollDom(z, side);
+    const roll = side === 'pop' ? null : createRollDom(z, side);
     return new Promise<void>((resolve) => {
       let settled = false;
       const done = () => {
         if (settled) return;
         settled = true;
         this.activeOverlays.delete(el);
-        roll.remove();
+        roll?.remove();
         el.style.pointerEvents = '';
+        el.style.transform = '';
+        el.style.opacity = '';
         resolve();
       };
       const cancel = animateRoll({
@@ -399,7 +490,7 @@ export class PageRoll {
         roll,
         dir: 'out',
         side,
-        duration: ROLL_UP_MS,
+        duration: side === 'pop' ? 160 : ROLL_UP_MS,
         overshoot,
         centerX: false,
         backdrop,
@@ -420,6 +511,8 @@ export class PageRoll {
     }
     el.style.pointerEvents = '';
     el.style.clipPath = '';
+    el.style.transform = '';
+    el.style.opacity = '';
     el.style.willChange = '';
   }
 
@@ -540,12 +633,19 @@ export class PaperRollDirective implements OnInit {
   ngOnInit(): void {
     if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
     const s = this.side();
+    if (s === 'pop') {
+      this.host.style.transform = 'scale(0.06)';
+      this.host.style.opacity = '0';
+      return;
+    }
     this.host.style.clipPath =
       s === 'right'
         ? 'inset(0px 0px 0px 100%)'
         : s === 'left'
           ? 'inset(0px 100% 0px 0px)'
-          : 'inset(0px 0px 100% 0px)';
+          : s === 'bottom'
+            ? 'inset(100% 0px 0px 0px)'
+            : 'inset(0px 0px 100% 0px)';
   }
 }
 

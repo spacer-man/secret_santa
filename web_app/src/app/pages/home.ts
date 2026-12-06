@@ -2,6 +2,7 @@ import { Component, computed, effect, inject, untracked } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { Api } from '../core/api';
 import { I18n } from '../core/i18n';
+import { SheetPages } from '../core/sheet-pages';
 import { Store } from '../core/store';
 import { Telegram } from '../core/telegram';
 import { newYearMoment } from '../core/time';
@@ -35,7 +36,9 @@ import { confetti } from '../components/fx/confetti';
         <p class="muted small">{{ i18n.t('giftWaiting') }}</p>
       }
       <a class="btn btn-primary wide" routerLink="/new">✍️ {{ i18n.t('writeWish') }}</a>
-      <a class="link small" routerLink="/rules">{{ i18n.t('howToOpen') }}</a>
+      <button type="button" class="link small" (click)="sheets.open('rules')">
+        {{ i18n.t('howToOpen') }}
+      </button>
     </section>
 
     @if (store.stats(); as stats) {
@@ -80,13 +83,16 @@ import { confetti } from '../components/fx/confetti';
       <span
         >{{ i18n.t('timezone') }}: <b>{{ store.me()?.timezone }}</b></span
       >
-      <a class="link" routerLink="/register">{{ i18n.t('change') }}</a>
+      <button type="button" class="link" (click)="sheets.open('timezone')">
+        {{ i18n.t('change') }}
+      </button>
     </section>
   `,
 })
 export class HomePage {
   protected readonly i18n = inject(I18n);
   protected readonly store = inject(Store);
+  protected readonly sheets = inject(SheetPages);
   private readonly api = inject(Api);
   private readonly tg = inject(Telegram);
   private readonly router = inject(Router);

@@ -10,12 +10,12 @@ import {
   untracked,
   viewChild,
 } from '@angular/core';
-import { Router } from '@angular/router';
 import { I18n } from '../../core/i18n';
 import { Install } from '../../core/install';
 import { Mascot, Topic } from '../../core/mascot';
 import { markRulesSeen, rulesSeen } from '../../core/onboarding';
 import { PageRoll, PaperRollDirective } from '../../core/page-roll';
+import { SheetPages } from '../../core/sheet-pages';
 import { Store } from '../../core/store';
 import { IosSteps } from '../ios-steps';
 import { MascotArt } from './mascot-art';
@@ -47,7 +47,8 @@ const TYPE_MS = 22;
           class="mascot-modal"
           paperRoll
           [paperRollBackdrop]="rulesBackdrop"
-          [paperRollOvershoot]="22"
+          [paperRollOvershoot]="0"
+          paperRollSide="pop"
           role="dialog"
           [attr.aria-label]="mascot.name()"
         >
@@ -201,7 +202,7 @@ export class MascotGuide {
   protected readonly mascot = inject(Mascot);
   protected readonly install = inject(Install);
   private readonly store = inject(Store);
-  private readonly router = inject(Router);
+  private readonly sheets = inject(SheetPages);
   private readonly pageRoll = inject(PageRoll);
 
   private readonly rulesCard = viewChild<ElementRef<HTMLElement>>('rulesCard');
@@ -301,7 +302,7 @@ export class MascotGuide {
   protected async openRules(): Promise<void> {
     if (this.closing) return;
     await this.closeRulesCard();
-    void this.router.navigateByUrl('/rules');
+    this.sheets.open('rules');
   }
 
   protected dismissRulesLater(): void {
@@ -333,7 +334,8 @@ export class MascotGuide {
       await this.pageRoll.closeElement(
         this.rulesCard()?.nativeElement,
         this.rulesBackdrop()?.nativeElement,
-        22,
+        0,
+        'pop',
       );
       markRulesSeen();
       this.rulesDismissed.set(true);

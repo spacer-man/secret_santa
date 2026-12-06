@@ -16,6 +16,7 @@ import {
 import { I18n, Key } from '../core/i18n';
 import { Push } from '../core/push';
 import { Mascot } from '../core/mascot';
+import { SheetPages } from '../core/sheet-pages';
 import { Store } from '../core/store';
 import { Telegram } from '../core/telegram';
 import { IosSteps } from '../components/ios-steps';
@@ -295,6 +296,7 @@ export class SettingsPage {
   private readonly store = inject(Store);
   private readonly router = inject(Router);
   private readonly push = inject(Push);
+  private readonly sheets = inject(SheetPages);
   protected readonly mascot = inject(Mascot);
 
   protected readonly kinds = KINDS;
@@ -582,6 +584,7 @@ export class SettingsPage {
   protected async deleteAccount(): Promise<void> {
     if (!(await this.save(() => this.api.deleteAccount()))) return;
     await this.push.disable().catch(() => {});
+    await this.sheets.close(true);
     this.router.navigateByUrl('/deleted');
   }
 
@@ -590,6 +593,7 @@ export class SettingsPage {
     await this.api.logout();
     this.store.me.set(null);
     this.store.gift.set(null);
+    await this.sheets.close(true);
     this.router.navigateByUrl('/login');
   }
 }

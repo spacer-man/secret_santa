@@ -1,6 +1,7 @@
 import { Component, computed, inject } from '@angular/core';
-import { RouterLink } from '@angular/router';
+import { Router } from '@angular/router';
 import { I18n } from '../core/i18n';
+import { SheetPages } from '../core/sheet-pages';
 import { Store } from '../core/store';
 import { PICTURES } from '../core/shop';
 import { markRulesSeen } from '../core/onboarding';
@@ -16,7 +17,6 @@ const FRIEND_GIFTS: [friends: number, item: string][] = [
 /** "How to play": the rules of the game on one printed sheet */
 @Component({
   selector: 'how-to-page',
-  imports: [RouterLink],
   template: `
     @let h = i18n.dict.howTo;
     <h1 class="page-title">{{ i18n.t('howToPlay') }}</h1>
@@ -116,12 +116,14 @@ const FRIEND_GIFTS: [friends: number, item: string][] = [
       </ul>
     </section>
 
-    <a class="btn btn-primary wide" routerLink="/new">✍️ {{ h.go }}</a>
+    <button type="button" class="btn btn-primary wide" (click)="goWrite()">✍️ {{ h.go }}</button>
   `,
 })
 export class HowToPage {
   protected readonly i18n = inject(I18n);
   private readonly store = inject(Store);
+  private readonly router = inject(Router);
+  private readonly sheets = inject(SheetPages);
 
   protected readonly rewards = computed(() =>
     Object.entries(this.store.config()?.rewards ?? {}).map(([reason, amount]) => ({
@@ -149,5 +151,10 @@ export class HowToPage {
 
   fmt(template: string, n: number): string {
     return template.replace('%s', String(n));
+  }
+
+  protected async goWrite(): Promise<void> {
+    await this.sheets.close(true);
+    void this.router.navigateByUrl('/new');
   }
 }

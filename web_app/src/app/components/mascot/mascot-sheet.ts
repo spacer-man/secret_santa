@@ -14,7 +14,7 @@ import { MascotArt } from './mascot-art';
       #backdropEl
       class="sheet-backdrop"
       tabindex="-1"
-      (click)="close()"
+      (click)="backdropClick()"
       (keydown.escape)="close()"
     ></div>
     <div
@@ -23,9 +23,19 @@ import { MascotArt } from './mascot-art';
       paperRoll
       [paperRollBackdrop]="backdropEl"
       [paperRollOvershoot]="20"
+      paperRollSide="bottom"
       role="dialog"
       [attr.aria-label]="d.settings"
     >
+      <button
+        type="button"
+        class="sheet-x"
+        (click)="close()"
+        [attr.aria-label]="i18n.t('close')"
+        [title]="i18n.t('close')"
+      >
+        ✕
+      </button>
       <h2>{{ d.settings }}</h2>
       <div class="mascot-preview">
         <mascot-art [hero]="hero()" [mood]="mood()" />
@@ -64,12 +74,18 @@ export class MascotSheet {
 
   private readonly sheetEl = viewChild<ElementRef<HTMLElement>>('sheetEl');
   private readonly backdropEl = viewChild<ElementRef<HTMLElement>>('backdropEl');
+  private readonly openedAt = performance.now();
   private closing = false;
 
   protected readonly heroes = HEROES;
   protected readonly moods = MOODS;
   protected readonly hero = signal<Hero>(this.mascot.hero());
   protected readonly mood = signal<Mood>(this.mascot.mood());
+
+  protected backdropClick(): void {
+    if (performance.now() - this.openedAt < 350) return;
+    void this.close();
+  }
 
   async close(): Promise<void> {
     if (this.closing) return;
@@ -79,6 +95,7 @@ export class MascotSheet {
         this.sheetEl()?.nativeElement,
         this.backdropEl()?.nativeElement,
         20,
+        'bottom',
       );
       this.closed.emit();
     } finally {

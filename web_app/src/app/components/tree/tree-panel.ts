@@ -13,7 +13,7 @@ import { LIGHT_SKINS } from '../tree3d/skins';
 import { ShopSheet } from './shop-sheet';
 import { DebugPanel } from './debug-panel';
 import { SceneSwitch } from '../../core/scene-switch';
-import { PageRoll, PaperRollDirective } from '../../core/page-roll';
+import { PageRoll, PaperRollDirective, RollSide } from '../../core/page-roll';
 import { City, DAYTIME_MODES, Daytime, DaytimeMode, PHASE_ICONS, Place } from '../../core/daytime';
 
 const SEEN_KEY = 'santa.tree.seen';
@@ -107,7 +107,7 @@ function readSeen(): Record<string, string> | null {
                 [newLit]="newLit()"
                 (ballClick)="openBall($event)"
                 (addBall)="router.navigateByUrl('/new')"
-                (starClick)="sheet.set({ kind: 'star' })"
+                (starClick)="openSheet({ kind: 'star' })"
               />
             }
           }
@@ -144,7 +144,7 @@ function readSeen(): Record<string, string> | null {
           </button>
           <button
             class="snow-btn daytime-btn"
-            (click)="sheet.set({ kind: 'daytime' })"
+            (click)="openSheet({ kind: 'daytime' })"
             [attr.aria-label]="i18n.t('daytime')"
           >
             {{ phaseIcons[daytime.phase()] }}
@@ -178,42 +178,60 @@ function readSeen(): Record<string, string> | null {
         (click)="backdropClick()"
         (keydown.escape)="closeSheet()"
       ></div>
+      @let tall = isTallSheet(s.kind);
+      @let side = sheetSide(s.kind);
       <div
         #sheetEl
         class="sheet"
         [class.compact]="s.kind === 'lights'"
-        [class.tall]="s.kind === 'shop'"
+        [class.tall]="tall"
+        [class.from-right]="side === 'right'"
+        [class.pop-card]="side === 'pop'"
         paperRoll
         [paperRollBackdrop]="sheetBackdrop"
-        [paperRollOvershoot]="s.kind === 'shop' ? 0 : 20"
+        [paperRollOvershoot]="tall || side === 'pop' ? 0 : 20"
+        [paperRollSide]="side"
         role="dialog"
       >
+        @if (!tall) {
+          <button
+            type="button"
+            class="sheet-x"
+            (click)="closeSheet()"
+            [attr.aria-label]="i18n.t('close')"
+            [title]="i18n.t('close')"
+          >
+            ✕
+          </button>
+        }
         @switch (s.kind) {
           @case ('ball') {
             @if (s.kind === 'ball') {
-              <svg viewBox="-40 -40 80 80" class="sheet-ball">
-                <defs ballDefs></defs>
-                <g
-                  ballArt
-                  [color]="s.ball.color"
-                  [pattern]="s.ball.pattern"
-                  [state]="s.ball.state"
-                ></g>
-              </svg>
-              <p>{{ stateText(s.ball) }}</p>
-              @if (s.wish) {
-                <p class="wish-text quote">{{ s.wish.text }}</p>
-                @if (s.wish.feedback.recipients) {
-                  <div class="feedback">
-                    @for (r of s.wish.feedback.reactions | keyvalue; track r.key) {
-                      <span class="chip">{{ r.key }} {{ r.value }}</span>
+              <div class="pop-scroll">
+                <svg viewBox="-40 -40 80 80" class="sheet-ball">
+                  <defs ballDefs></defs>
+                  <g
+                    ballArt
+                    [color]="s.ball.color"
+                    [pattern]="s.ball.pattern"
+                    [state]="s.ball.state"
+                  ></g>
+                </svg>
+                <p>{{ stateText(s.ball) }}</p>
+                @if (s.wish) {
+                  <p class="wish-text quote">{{ s.wish.text }}</p>
+                  @if (s.wish.feedback.recipients) {
+                    <div class="feedback">
+                      @for (r of s.wish.feedback.reactions | keyvalue; track r.key) {
+                        <span class="chip">{{ r.key }} {{ r.value }}</span>
+                      }
+                    </div>
+                    @for (reply of s.wish.feedback.replies; track $index) {
+                      <blockquote>💌 {{ reply }}</blockquote>
                     }
-                  </div>
-                  @for (reply of s.wish.feedback.replies; track $index) {
-                    <blockquote>💌 {{ reply }}</blockquote>
                   }
                 }
-              }
+              </div>
             }
           }
           @case ('star') {
@@ -484,13 +502,8 @@ function readSeen(): Record<string, string> | null {
             }
           }
         }
-        @if (s.kind !== 'shop') {
-          <button class="btn btn-secondary wide" (click)="closeSheet()">
-            {{ i18n.t('close') }}
-          </button>
-        }
       </div>
-      @if (s.kind === 'shop') {
+      @if (tall) {
         <button
           class="theme-toggle icon-btn pin-tag sheet-close-pin"
           [class.closing]="sheetClosing()"
@@ -802,12 +815,23 @@ export class TreePanel {
   /** When the current sheet was opened (see backdropClick) */
   private sheetOpenedAt = 0;
 
+  protected isTallSheet(kind: NonNullable<Sheet>['kind']): boolean {
+    return kind === 'shop' || kind === 'wallet';
+  }
+
+  protected sheetSide(kind: NonNullable<Sheet>['kind']): RollSide {
+    if (this.isTallSheet(kind)) return 'top';
+    if (kind === 'lights') return 'bottom';
+    if (kind === 'snow' || kind === 'daytime') return 'right';
+    return 'pop';
+  }
+
   /**
    * A tap on the scene opens a sheet on pointerup; the browser then sends the `click` of
    * the same tap, and it lands on the backdrop that has just appeared under the finger:
-   * the sheet (the cabin lights) closed at once. That click is not the user's.
+   * the sheet (e.g. cabin lights or star) closed at once. That click is not the user's.
    */
-  private openSheet(sheet: NonNullable<Sheet>): void {
+  protected openSheet(sheet: NonNullable<Sheet>): void {
     this.sheetClosing.set(false);
     this.sheetOpenedAt = performance.now();
     this.sheet.set(sheet);
@@ -819,14 +843,17 @@ export class TreePanel {
   }
 
   async closeSheet(): Promise<void> {
-    if (!this.sheet() || this.sheetClosing()) return;
+    const s = this.sheet();
+    if (!s || this.sheetClosing()) return;
     this.sheetClosing.set(true);
     try {
-      const s = this.sheet();
+      const side = this.sheetSide(s.kind);
+      const ov = this.isTallSheet(s.kind) || side === 'pop' ? 0 : 20;
       await this.pageRoll.closeElement(
         this.sheetEl()?.nativeElement,
         this.sheetBackdrop()?.nativeElement,
-        s?.kind === 'shop' ? 0 : 20,
+        ov,
+        side,
       );
       if (this.sheet()?.kind === 'lights') this.scene3d()?.clearFocus();
       this.sheet.set(null);
@@ -910,9 +937,12 @@ export class TreePanel {
     this.load();
   }
 
-  openShop(): void {
+  async openShop(): Promise<void> {
     this.tg.haptic('light');
+    const cur = this.sheet();
+    if (cur && !this.isTallSheet(cur.kind)) await this.closeSheet();
     this.openSheet({ kind: 'shop' });
+    this.sheetEl()?.nativeElement?.scrollTo(0, 0);
   }
 
   /** From the shop: close it and let the user pick a yard place for the figure */

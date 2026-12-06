@@ -36,7 +36,7 @@ type Kind =
 
 /** What is drawn where. Colours come from CSS (`--hm`, see styles.scss) */
 const RULES: [selector: string, kind: Kind][] = [
-  ['.festive, .gift-card, .letter-stamp, .mascot-modal, .mascot-toast-card', 'stamp'],
+  ['.festive, .gift-card, .letter-stamp, .mascot-modal, .mascot-toast-card, .sheet.pop-card', 'stamp'],
   // Filled buttons and marks: pencil hatching
   ['.btn-primary, .card-btn.price, .card-btn.primary, .toast', 'ink-block'],
   // Dashed-looking secondary actions: one light line
@@ -52,7 +52,7 @@ const RULES: [selector: string, kind: Kind][] = [
   ['.card > h2, .label, .page-title', 'title'],
   ['.number, .stats b, .tabs a.active, .step-no', 'underline'],
   ['.sheet h3, .earn li, .card.row, li.session, .steps li, .facts li', 'rule'],
-  ['.tabs, .sheet', 'top-rule'],
+  ['.tabs, .sheet:not(.pop-card):not(.tall)', 'top-rule'],
   ['.tree-card', 'picture'],
   ['.seal', 'seal'],
   ['.sheet-emoji, .card-icon, .hero-emoji, .rule-icon', 'wash'],

@@ -28,6 +28,8 @@
   --wash: rgba(104, 138, 164, 0.3);
   --wash-ink: #5f86a6;
   --frost: rgba(78, 128, 168, 0.5);
+  --crumple-hi: #fffcf4;
+  --crumple-lo: #4a3d2b;
   --rarity-common: #7d7d8c;
   --rarity-rare: #1f86ad;
   --rarity-epic: #8748bd;
@@ -71,6 +73,8 @@
   --wash: rgba(120, 160, 200, 0.22);
   --wash-ink: #7fa8cf;
   --frost: rgba(160, 200, 240, 0.42);
+  --crumple-hi: #dce2f2;
+  --crumple-lo: #0d0f17;
   --rarity-common: #8b8ba0;
   --rarity-rare: #4cc9f0;
   --rarity-epic: #c77dff;
@@ -3376,7 +3380,9 @@ svg.hm.hm-free {
   right: max(0.85rem, calc(50% - 17.15rem));
   z-index: 33;
   transform: rotate(2deg);
-  transition: opacity 0.14s ease, transform 0.14s ease;
+  transition:
+    opacity 0.14s ease,
+    transform 0.14s ease;
 }
 .sheet-close-pin.closing {
   opacity: 0;
@@ -3457,6 +3463,26 @@ svg.hm.hm-free {
   height: 100%;
   pointer-events: none;
   z-index: 6;
+  overflow: hidden;
+}
+.paper-crumple-wad,
+.paper-crumple-flap,
+.paper-crumple-mesh {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.paper-crumple-wad {
+  background-color: var(--paper);
+  background-image: var(--paper-grain, none), var(--roll-grain, none);
+  background-size: 128px 128px;
+}
+.paper-crumple-flap {
+  background-color: var(--paper-2);
+  background-image: var(--paper-grain, none), var(--roll-grain, none);
+  background-size: 128px 128px;
+  filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.36));
 }
 @media (min-width: 37rem) {
   .page-roll {
@@ -3481,8 +3507,7 @@ svg.hm.hm-free {
   width: 100%;
   height: 100%;
   background-image:
-    var(--roll-grain, var(--paper-grain, none)),
-    var(--roll-grain, var(--paper-grain, none)),
+    var(--roll-grain, var(--paper-grain, none)), var(--roll-grain, var(--paper-grain, none)),
     linear-gradient(
       180deg,
       var(--paper-3) 0%,
@@ -3491,8 +3516,14 @@ svg.hm.hm-free {
       var(--paper-2) 82%,
       var(--paper-3) 100%
     );
-  background-size: 128px 128px, 83px 83px, 100% 100%;
-  background-position: 0 0, 29px 13px, 0 0;
+  background-size:
+    128px 128px,
+    83px 83px,
+    100% 100%;
+  background-position:
+    0 0,
+    29px 13px,
+    0 0;
   background-repeat: repeat, repeat, no-repeat;
   box-shadow:
     inset 0 2px 3px rgba(255, 255, 255, 0.45),
@@ -3501,8 +3532,7 @@ svg.hm.hm-free {
 .paper-roll.side-left .paper-roll-core,
 .paper-roll.side-right .paper-roll-core {
   background-image:
-    var(--roll-grain, var(--paper-grain, none)),
-    var(--roll-grain, var(--paper-grain, none)),
+    var(--roll-grain, var(--paper-grain, none)), var(--roll-grain, var(--paper-grain, none)),
     linear-gradient(
       90deg,
       var(--paper-3) 0%,
@@ -3517,8 +3547,7 @@ svg.hm.hm-free {
 }
 .paper-roll.side-right .paper-roll-core {
   background-image:
-    var(--roll-grain, var(--paper-grain, none)),
-    var(--roll-grain, var(--paper-grain, none)),
+    var(--roll-grain, var(--paper-grain, none)), var(--roll-grain, var(--paper-grain, none)),
     linear-gradient(
       270deg,
       var(--paper-3) 0%,
@@ -3533,8 +3562,7 @@ svg.hm.hm-free {
 }
 :root[data-theme='dark'] .paper-roll-core {
   background-image:
-    var(--roll-grain, var(--paper-grain, none)),
-    var(--roll-grain, var(--paper-grain, none)),
+    var(--roll-grain, var(--paper-grain, none)), var(--roll-grain, var(--paper-grain, none)),
     linear-gradient(180deg, #161921 0%, #3d4252 28%, #2b2f3b 62%, #171a22 100%);
   box-shadow:
     inset 0 2px 3px rgba(255, 255, 255, 0.08),
@@ -3542,8 +3570,7 @@ svg.hm.hm-free {
 }
 :root[data-theme='dark'] .paper-roll.side-left .paper-roll-core {
   background-image:
-    var(--roll-grain, var(--paper-grain, none)),
-    var(--roll-grain, var(--paper-grain, none)),
+    var(--roll-grain, var(--paper-grain, none)), var(--roll-grain, var(--paper-grain, none)),
     linear-gradient(90deg, #161921 0%, #3d4252 28%, #2b2f3b 62%, #171a22 100%);
   box-shadow:
     inset 2px 0 3px rgba(255, 255, 255, 0.08),
@@ -3551,8 +3578,7 @@ svg.hm.hm-free {
 }
 :root[data-theme='dark'] .paper-roll.side-right .paper-roll-core {
   background-image:
-    var(--roll-grain, var(--paper-grain, none)),
-    var(--roll-grain, var(--paper-grain, none)),
+    var(--roll-grain, var(--paper-grain, none)), var(--roll-grain, var(--paper-grain, none)),
     linear-gradient(270deg, #161921 0%, #3d4252 28%, #2b2f3b 62%, #171a22 100%);
   box-shadow:
     inset -2px 0 3px rgba(255, 255, 255, 0.08),

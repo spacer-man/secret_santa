@@ -18,24 +18,18 @@ import {
 } from '@angular/router';
 import { filter } from 'rxjs';
 import { paperRollGraphic } from './handmade';
+import { CrumpleOverlay, createCrumpleOverlay } from './paper-crumple';
 
 const ROLL_UP_MS = 210;
 const ROLL_DOWN_MS = 260;
-const CRUMPLE_IN_MS = 380;
-const CRUMPLE_OUT_MS = 270;
+const CRUMPLE_IN_MS = 370;
+const CRUMPLE_OUT_MS = 280;
 
 export type RollSide = 'top' | 'bottom' | 'left' | 'right' | 'pop';
 
-const easeInOut = (p: number): number =>
-  p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+const easeInOut = (p: number): number => (p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2);
 
 const easeOutCubic = (p: number): number => 1 - Math.pow(1 - p, 3);
-
-const easeOutBack = (p: number): number => {
-  const c1 = 1.6;
-  const c3 = c1 + 1;
-  return 1 + c3 * Math.pow(p - 1, 3) + c1 * Math.pow(p - 1, 2);
-};
 
 function createRollDom(zIndex: number, side: RollSide): HTMLElement {
   const roll = document.createElement('div');
@@ -110,65 +104,13 @@ function clipRight(ov: number, leftPx: number): string {
     : `inset(0px 0px 0px ${leftPx.toFixed(1)}px)`;
 }
 
-// Clockwise vertices around a crumpled sheet: [crumpledX, crumpledY, flatX, flatY, unfoldDelay]
-const CRUMPLE_VERTS: readonly [number, number, number, number, number][] = [
-  [21, 26, -12, -12, 0.0], // top-left corner flap opens early
-  [44, 34, 32, -12, 0.12], // upper fold valley
-  [66, 20, 68, -12, 0.08],
-  [82, 29, 112, -12, 0.2], // top-right snaps slightly later
-  [68, 49, 112, 36, 0.14], // right waist tucked inward
-  [84, 70, 112, 74, 0.06],
-  [74, 83, 112, 112, 0.18], // bottom-right corner
-  [52, 67, 66, 112, 0.22], // lower fold valley
-  [30, 81, 30, 112, 0.1],
-  [17, 72, -12, 112, 0.16], // bottom-left corner
-  [33, 52, -12, 68, 0.24], // left waist crease
-  [16, 39, -12, 28, 0.05],
-];
-
-/** Builds a jagged unfolding polygon clip-path at progress `u` (0 = crumpled lump, 1 = flat sheet). */
-function crumplePolygon(u: number): string {
-  const pts = CRUMPLE_VERTS.map(([cx, cy, fx, fy, delay]) => {
-    const local = Math.max(0, Math.min(1, (u - delay) / (1 - delay)));
-    // Snap outward along creases without overshooting past flat bounds
-    const e = 1 - Math.pow(1 - local, 2.4);
-    const x = cx + (fx - cx) * e;
-    const y = cy + (fy - cy) * e;
-    return `${x.toFixed(1)}% ${y.toFixed(1)}%`;
-  });
-  return `polygon(${pts.join(',')})`;
-}
-
-/** Attaches temporary paper-crease facets & fold lines clipped to the uncrumpling element. */
-function createCrumpleFx(host: HTMLElement): SVGSVGElement {
-  const ns = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(ns, 'svg');
-  svg.setAttribute('class', 'paper-crumple-fx');
-  svg.setAttribute('viewBox', '0 0 100 100');
-  svg.setAttribute('preserveAspectRatio', 'none');
-  svg.setAttribute('aria-hidden', 'true');
-  svg.innerHTML =
-    '<polygon points="0,0 44,45 0,52" fill="rgba(0,0,0,0.34)"/>' +
-    '<polygon points="0,0 56,0 44,45" fill="rgba(255,255,255,0.16)"/>' +
-    '<polygon points="56,0 100,0 61,40 44,45" fill="rgba(0,0,0,0.28)"/>' +
-    '<polygon points="100,0 100,52 61,40" fill="rgba(255,255,255,0.14)"/>' +
-    '<polygon points="61,40 100,52 100,100 57,56" fill="rgba(0,0,0,0.36)"/>' +
-    '<polygon points="57,56 100,100 46,100 39,62" fill="rgba(255,255,255,0.12)"/>' +
-    '<polygon points="0,52 44,45 39,62 0,100" fill="rgba(255,255,255,0.10)"/>' +
-    '<polygon points="0,100 39,62 46,100" fill="rgba(0,0,0,0.32)"/>' +
-    '<path d="M0,0 L44,45 L100,100 M100,0 L61,40 L39,62 L0,100 M56,0 L44,45 L46,100 M0,52 L44,45 L61,40 L100,52" fill="none" stroke="rgba(0,0,0,0.45)" stroke-width="0.9"/>' +
-    '<path d="M0.8,0.8 L44.6,44.4 L100,99.2 M99.2,0.8 L61.6,40.7 L39.7,62.7 L0.8,99.2" fill="none" stroke="rgba(255,255,255,0.22)" stroke-width="0.7"/>';
-  host.appendChild(svg);
-  return svg;
-}
-
 /** Runs one synchronized rAF roll animation with a timer fallback. Returns a cancel callback. */
 function animateRoll(spec: RollSpec): () => void {
   const { el, roll, dir, side, duration, overshoot, centerX, backdrop, onFinish } = spec;
   let rafId = 0;
   let timerId = 0;
   let done = false;
-  let fx: SVGSVGElement | null = null;
+  let crumple: CrumpleOverlay | null = null;
 
   const stop = () => {
     if (rafId) {
@@ -182,8 +124,8 @@ function animateRoll(spec: RollSpec): () => void {
   };
 
   const cleanupFx = () => {
-    fx?.remove();
-    fx = null;
+    crumple?.root.remove();
+    crumple = null;
   };
 
   const finish = () => {
@@ -218,29 +160,15 @@ function animateRoll(spec: RollSpec): () => void {
 
     let apply: (p: number) => void;
     if (side === 'pop') {
-      fx = createCrumpleFx(el);
+      const fx = crumple ?? (crumple = createCrumpleOverlay(el));
       apply = (p: number) => {
-        const u = dir === 'in' ? easeOutCubic(p) : 1 - easeInOut(p);
-        const sBase = 0.28 + 0.72 * (dir === 'in' ? easeOutBack(p) : u);
-        // Asymmetric squash & settling rotation as folds snap open and smooth flat
-        const wrinkle = Math.sin(u * Math.PI);
-        const sx = sBase * (1 + 0.05 * wrinkle * (dir === 'in' ? 1 : -1));
-        const sy = sBase * (1 - 0.04 * wrinkle);
-        const rot =
-          (1 - u) * (dir === 'in' ? -8 : 7) + 1.4 * Math.sin(u * Math.PI * 1.5) * (1 - u);
-        const skew = (1 - u) * (dir === 'in' ? 5 : -4.5);
-        el.style.clipPath = crumplePolygon(u);
-        el.style.transform = `scale(${sx.toFixed(3)}, ${sy.toFixed(3)}) rotate(${rot.toFixed(2)}deg) skewX(${skew.toFixed(2)}deg)`;
-        el.style.opacity =
+        const stepIdx =
           dir === 'in'
-            ? String(Math.min(1, p * 4))
-            : String(p > 0.65 ? Math.max(0, 1 - (p - 0.65) / 0.35) : 1);
-        if (fx) {
-          fx.style.opacity =
-            dir === 'in'
-              ? String(Math.max(0, 1 - easeOutCubic(Math.max(0, (p - 0.14) / 0.86))))
-              : String(Math.min(1, p * 2.2));
-        }
+            ? Math.min(5, Math.floor(p * 6))
+            : Math.max(0, Math.min(5, Math.floor((1 - p) * 6)));
+        fx.applyStep(stepIdx);
+        el.style.opacity =
+          dir === 'in' ? '1' : p > 0.85 ? String(Math.max(0, 1 - (p - 0.85) / 0.15)) : '1';
       };
     } else if (side === 'left' || side === 'right') {
       const sideRoll = roll!;
@@ -422,8 +350,8 @@ function animateRoll(spec: RollSpec): () => void {
   if (dir === 'in') {
     el.style.pointerEvents = '';
     if (side === 'pop') {
-      el.style.clipPath = crumplePolygon(0);
-      el.style.transform = 'scale(0.28, 0.28) rotate(-8deg) skewX(5deg)';
+      crumple = createCrumpleOverlay(el);
+      crumple.applyStep(0);
       el.style.opacity = '0';
     } else {
       el.style.clipPath =
@@ -749,5 +677,7 @@ export const rollPage: CanDeactivateFn<unknown> = (
   const from = currentState.url.split(/[?#]/)[0];
   const to = nextState.url.split(/[?#]/)[0];
   if (from === to) return true;
-  return inject(PageRoll).rollOut().then(() => true);
+  return inject(PageRoll)
+    .rollOut()
+    .then(() => true);
 };

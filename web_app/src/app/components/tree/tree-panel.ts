@@ -185,7 +185,6 @@ function readSeen(): Record<string, string> | null {
         class="sheet"
         [class.compact]="s.kind === 'lights'"
         [class.tall]="tall"
-        [class.from-right]="side === 'right'"
         [class.pop-card]="side === 'pop'"
         paperRoll
         [paperRollBackdrop]="sheetBackdrop"
@@ -821,8 +820,7 @@ export class TreePanel {
 
   protected sheetSide(kind: NonNullable<Sheet>['kind']): RollSide {
     if (this.isTallSheet(kind)) return 'top';
-    if (kind === 'lights') return 'bottom';
-    if (kind === 'snow' || kind === 'daytime') return 'right';
+    if (kind === 'lights' || kind === 'snow' || kind === 'daytime') return 'bottom';
     return 'pop';
   }
 

@@ -21,6 +21,8 @@ import { paperRollGraphic } from './handmade';
 
 const ROLL_UP_MS = 210;
 const ROLL_DOWN_MS = 260;
+const CRUMPLE_IN_MS = 380;
+const CRUMPLE_OUT_MS = 270;
 
 export type RollSide = 'top' | 'bottom' | 'left' | 'right' | 'pop';
 
@@ -108,12 +110,65 @@ function clipRight(ov: number, leftPx: number): string {
     : `inset(0px 0px 0px ${leftPx.toFixed(1)}px)`;
 }
 
+// Clockwise vertices around a crumpled sheet: [crumpledX, crumpledY, flatX, flatY, unfoldDelay]
+const CRUMPLE_VERTS: readonly [number, number, number, number, number][] = [
+  [21, 26, -12, -12, 0.0], // top-left corner flap opens early
+  [44, 34, 32, -12, 0.12], // upper fold valley
+  [66, 20, 68, -12, 0.08],
+  [82, 29, 112, -12, 0.2], // top-right snaps slightly later
+  [68, 49, 112, 36, 0.14], // right waist tucked inward
+  [84, 70, 112, 74, 0.06],
+  [74, 83, 112, 112, 0.18], // bottom-right corner
+  [52, 67, 66, 112, 0.22], // lower fold valley
+  [30, 81, 30, 112, 0.1],
+  [17, 72, -12, 112, 0.16], // bottom-left corner
+  [33, 52, -12, 68, 0.24], // left waist crease
+  [16, 39, -12, 28, 0.05],
+];
+
+/** Builds a jagged unfolding polygon clip-path at progress `u` (0 = crumpled lump, 1 = flat sheet). */
+function crumplePolygon(u: number): string {
+  const pts = CRUMPLE_VERTS.map(([cx, cy, fx, fy, delay]) => {
+    const local = Math.max(0, Math.min(1, (u - delay) / (1 - delay)));
+    // Snap outward along creases without overshooting past flat bounds
+    const e = 1 - Math.pow(1 - local, 2.4);
+    const x = cx + (fx - cx) * e;
+    const y = cy + (fy - cy) * e;
+    return `${x.toFixed(1)}% ${y.toFixed(1)}%`;
+  });
+  return `polygon(${pts.join(',')})`;
+}
+
+/** Attaches temporary paper-crease facets & fold lines clipped to the uncrumpling element. */
+function createCrumpleFx(host: HTMLElement): SVGSVGElement {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('class', 'paper-crumple-fx');
+  svg.setAttribute('viewBox', '0 0 100 100');
+  svg.setAttribute('preserveAspectRatio', 'none');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.innerHTML =
+    '<polygon points="0,0 44,45 0,52" fill="rgba(0,0,0,0.34)"/>' +
+    '<polygon points="0,0 56,0 44,45" fill="rgba(255,255,255,0.16)"/>' +
+    '<polygon points="56,0 100,0 61,40 44,45" fill="rgba(0,0,0,0.28)"/>' +
+    '<polygon points="100,0 100,52 61,40" fill="rgba(255,255,255,0.14)"/>' +
+    '<polygon points="61,40 100,52 100,100 57,56" fill="rgba(0,0,0,0.36)"/>' +
+    '<polygon points="57,56 100,100 46,100 39,62" fill="rgba(255,255,255,0.12)"/>' +
+    '<polygon points="0,52 44,45 39,62 0,100" fill="rgba(255,255,255,0.10)"/>' +
+    '<polygon points="0,100 39,62 46,100" fill="rgba(0,0,0,0.32)"/>' +
+    '<path d="M0,0 L44,45 L100,100 M100,0 L61,40 L39,62 L0,100 M56,0 L44,45 L46,100 M0,52 L44,45 L61,40 L100,52" fill="none" stroke="rgba(0,0,0,0.45)" stroke-width="0.9"/>' +
+    '<path d="M0.8,0.8 L44.6,44.4 L100,99.2 M99.2,0.8 L61.6,40.7 L39.7,62.7 L0.8,99.2" fill="none" stroke="rgba(255,255,255,0.22)" stroke-width="0.7"/>';
+  host.appendChild(svg);
+  return svg;
+}
+
 /** Runs one synchronized rAF roll animation with a timer fallback. Returns a cancel callback. */
 function animateRoll(spec: RollSpec): () => void {
   const { el, roll, dir, side, duration, overshoot, centerX, backdrop, onFinish } = spec;
   let rafId = 0;
   let timerId = 0;
   let done = false;
+  let fx: SVGSVGElement | null = null;
 
   const stop = () => {
     if (rafId) {
@@ -126,10 +181,16 @@ function animateRoll(spec: RollSpec): () => void {
     }
   };
 
+  const cleanupFx = () => {
+    fx?.remove();
+    fx = null;
+  };
+
   const finish = () => {
     if (done) return;
     done = true;
     stop();
+    cleanupFx();
     onFinish?.();
   };
 
@@ -144,7 +205,7 @@ function animateRoll(spec: RollSpec): () => void {
       return;
     }
 
-    el.style.willChange = side === 'pop' ? 'transform, opacity' : 'clip-path';
+    el.style.willChange = side === 'pop' ? 'transform, clip-path, opacity' : 'clip-path';
     if (backdrop) {
       if (dir === 'in') {
         backdrop.style.opacity = '0';
@@ -157,16 +218,28 @@ function animateRoll(spec: RollSpec): () => void {
 
     let apply: (p: number) => void;
     if (side === 'pop') {
+      fx = createCrumpleFx(el);
       apply = (p: number) => {
-        if (dir === 'in') {
-          const s = 0.06 + 0.94 * easeOutBack(p);
-          el.style.transform = `scale(${s.toFixed(3)})`;
-          el.style.opacity = String(Math.min(1, p * 2.8));
-        } else {
-          const e = easeInOut(p);
-          const s = Math.max(0.05, 1 - 0.95 * e);
-          el.style.transform = `scale(${s.toFixed(3)})`;
-          el.style.opacity = String(Math.max(0, 1 - p * 1.15));
+        const u = dir === 'in' ? easeOutCubic(p) : 1 - easeInOut(p);
+        const sBase = 0.28 + 0.72 * (dir === 'in' ? easeOutBack(p) : u);
+        // Asymmetric squash & settling rotation as folds snap open and smooth flat
+        const wrinkle = Math.sin(u * Math.PI);
+        const sx = sBase * (1 + 0.05 * wrinkle * (dir === 'in' ? 1 : -1));
+        const sy = sBase * (1 - 0.04 * wrinkle);
+        const rot =
+          (1 - u) * (dir === 'in' ? -8 : 7) + 1.4 * Math.sin(u * Math.PI * 1.5) * (1 - u);
+        const skew = (1 - u) * (dir === 'in' ? 5 : -4.5);
+        el.style.clipPath = crumplePolygon(u);
+        el.style.transform = `scale(${sx.toFixed(3)}, ${sy.toFixed(3)}) rotate(${rot.toFixed(2)}deg) skewX(${skew.toFixed(2)}deg)`;
+        el.style.opacity =
+          dir === 'in'
+            ? String(Math.min(1, p * 4))
+            : String(p > 0.65 ? Math.max(0, 1 - (p - 0.65) / 0.35) : 1);
+        if (fx) {
+          fx.style.opacity =
+            dir === 'in'
+              ? String(Math.max(0, 1 - easeOutCubic(Math.max(0, (p - 0.14) / 0.86))))
+              : String(Math.min(1, p * 2.2));
         }
       };
     } else if (side === 'left' || side === 'right') {
@@ -278,30 +351,46 @@ function animateRoll(spec: RollSpec): () => void {
       };
     } else {
       const topRoll = roll!;
-      const topEdge = Math.max(rect.top, 0);
-      const botEdge = Math.max(topEdge, Math.min(rect.bottom, vh - (spec.bottomInset ?? 0)));
-      const yStart = dir === 'out' ? botEdge : topEdge;
-      const yEnd = dir === 'out' ? topEdge : botEdge;
       const xTx = centerX ? '-50%' : '0px';
-      if (!centerX) {
-        topRoll.style.left = `${rect.left.toFixed(1)}px`;
-        topRoll.style.width = `${w.toFixed(1)}px`;
+      let lastLeft = -1;
+      let lastW = -1;
+      const rh = topRoll.getBoundingClientRect().height || 26;
+      const syncTopBox = (r: DOMRect) => {
+        if (centerX || r.width <= 0) return;
+        if (Math.abs(r.left - lastLeft) > 0.4 || Math.abs(r.width - lastW) > 0.4) {
+          lastLeft = r.left;
+          lastW = r.width;
+          topRoll.style.left = `${r.left.toFixed(1)}px`;
+          topRoll.style.width = `${r.width.toFixed(1)}px`;
+          syncRollVisual(topRoll, 'top', r.width, rh);
+        }
+      };
+      if (centerX) {
+        const rBox = topRoll.getBoundingClientRect();
+        syncRollVisual(topRoll, 'top', rBox.width || w, rBox.height || 26);
+      } else {
         topRoll.style.top = '0px';
         topRoll.style.height = '';
+        syncTopBox(rect);
       }
-      const rBox = topRoll.getBoundingClientRect();
-      syncRollVisual(topRoll, 'top', rBox.width || w, rBox.height || 26);
 
       apply = (p: number) => {
+        const cur = centerX ? rect : el.getBoundingClientRect();
+        const ch = cur.height || h;
+        syncTopBox(cur);
+        const topEdge = Math.max(cur.top, 0);
+        const botEdge = Math.max(topEdge, Math.min(cur.bottom, vh - (spec.bottomInset ?? 0)));
+        const yStart = dir === 'out' ? botEdge : topEdge;
+        const yEnd = dir === 'out' ? topEdge : botEdge;
         const e = dir === 'out' ? easeInOut(p) : easeOutCubic(p);
         const y = yStart + (yEnd - yStart) * e;
-        const clipBot = Math.max(0, h - (y - rect.top));
+        const clipBot = Math.max(0, ch - (y - cur.top));
         const scaleY = dir === 'out' ? 0.65 + 0.45 * e : 1.1 - 0.55 * e;
         const rollTop =
           dir === 'out' ? Math.max(yEnd, y - 10 * e) : Math.max(yStart, y - 10 * (1 - e));
         el.style.clipPath =
           p >= 1 && dir === 'out'
-            ? clipTop(overshoot, h + overshoot + 8)
+            ? clipTop(overshoot, ch + overshoot + 8)
             : clipTop(overshoot, clipBot);
         topRoll.style.transform = `translate3d(${xTx}, ${rollTop.toFixed(1)}px, 0) scaleY(${scaleY.toFixed(2)})`;
         topRoll.style.opacity =
@@ -333,8 +422,8 @@ function animateRoll(spec: RollSpec): () => void {
   if (dir === 'in') {
     el.style.pointerEvents = '';
     if (side === 'pop') {
-      el.style.clipPath = '';
-      el.style.transform = 'scale(0.06)';
+      el.style.clipPath = crumplePolygon(0);
+      el.style.transform = 'scale(0.28, 0.28) rotate(-8deg) skewX(5deg)';
       el.style.opacity = '0';
     } else {
       el.style.clipPath =
@@ -362,6 +451,7 @@ function animateRoll(spec: RollSpec): () => void {
   return () => {
     done = true;
     stop();
+    cleanupFx();
   };
 }
 
@@ -439,7 +529,7 @@ export class PageRoll {
       roll,
       dir: 'in',
       side,
-      duration: side === 'pop' ? 230 : ROLL_DOWN_MS,
+      duration: side === 'pop' ? CRUMPLE_IN_MS : ROLL_DOWN_MS,
       overshoot,
       centerX: false,
       backdrop,
@@ -490,7 +580,7 @@ export class PageRoll {
         roll,
         dir: 'out',
         side,
-        duration: side === 'pop' ? 160 : ROLL_UP_MS,
+        duration: side === 'pop' ? CRUMPLE_OUT_MS : ROLL_UP_MS,
         overshoot,
         centerX: false,
         backdrop,

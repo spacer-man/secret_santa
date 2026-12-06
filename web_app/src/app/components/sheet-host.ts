@@ -16,21 +16,22 @@ import { TimezonePicker } from './timezone-picker';
   imports: [PaperRollDirective, SettingsPage, HowToPage, TimezonePicker],
   template: `
     @if (sheets.active(); as kind) {
-      <div
-        #backdropEl
-        class="sheet-backdrop"
-        tabindex="-1"
-        (click)="backdropClick()"
-        (keydown.escape)="close()"
-      ></div>
-      <div
-        #sheetEl
-        class="sheet tall"
-        paperRoll
-        [paperRollBackdrop]="backdropEl"
-        [paperRollOvershoot]="0"
-        paperRollSide="top"
-        role="dialog"
+      @for (k of [kind]; track k) {
+        <div
+          #backdropEl
+          class="sheet-backdrop"
+          tabindex="-1"
+          (click)="backdropClick()"
+          (keydown.escape)="close()"
+        ></div>
+        <div
+          #sheetEl
+          class="sheet tall"
+          paperRoll
+          [paperRollBackdrop]="backdropEl"
+          [paperRollOvershoot]="0"
+          paperRollSide="top"
+          role="dialog"
         [attr.aria-label]="titleFor(kind)"
       >
         @switch (kind) {
@@ -65,6 +66,7 @@ import { TimezonePicker } from './timezone-picker';
       >
         ✕
       </button>
+      }
     }
   `,
 })

@@ -222,6 +222,7 @@ function buildStepFrame(stepIdx: number): CrumpleFrame {
 }
 
 let cachedFrames: CrumpleFrame[] | null = null;
+let cachedMeshGroups: SVGGElement[] | null = null;
 
 /** Returns the cached 6 stop-motion poses (0 = tight crumpled wad, 5 = nearly flat). */
 export function getCrumpleFrames(): readonly CrumpleFrame[] {
@@ -229,6 +230,21 @@ export function getCrumpleFrames(): readonly CrumpleFrame[] {
     cachedFrames = Array.from({ length: STEPS }, (_, i) => buildStepFrame(i));
   }
   return cachedFrames;
+}
+
+function getCachedMeshGroups(ns: string): SVGGElement[] {
+  if (cachedMeshGroups) return cachedMeshGroups;
+  const frames = getCrumpleFrames();
+  const parser = document.createElementNS(ns, 'svg');
+  const groups = frames.map((frame) => {
+    parser.innerHTML = frame.meshMarkup;
+    const g = document.createElementNS(ns, 'g') as SVGGElement;
+    g.setAttribute('display', 'none');
+    while (parser.firstChild) g.appendChild(parser.firstChild);
+    return g;
+  });
+  cachedMeshGroups = groups;
+  return groups;
 }
 
 export interface CrumpleOverlay {
@@ -259,6 +275,8 @@ export function createCrumpleOverlay(host: HTMLElement): CrumpleOverlay {
   mesh.setAttribute('class', 'paper-crumple-mesh');
   mesh.setAttribute('viewBox', '0 0 100 100');
   mesh.setAttribute('preserveAspectRatio', 'none');
+  const meshGroups = getCachedMeshGroups(ns).map((g) => g.cloneNode(true) as SVGGElement);
+  for (const g of meshGroups) mesh.appendChild(g);
   root.appendChild(mesh);
 
   host.appendChild(root);
@@ -269,12 +287,15 @@ export function createCrumpleOverlay(host: HTMLElement): CrumpleOverlay {
     applyStep(stepIdx: number) {
       const clamped = Math.max(0, Math.min(frames.length - 1, stepIdx));
       if (clamped === lastStep) return;
+      if (lastStep >= 0) meshGroups[lastStep].setAttribute('display', 'none');
+      meshGroups[clamped].removeAttribute('display');
       lastStep = clamped;
       const frame = frames[clamped];
       host.style.clipPath = frame.clipPath;
       host.style.transform = frame.transform;
       wad.style.opacity = frame.wadOpacity;
-      flaps.forEach((f, i) => {
+      for (let i = 0; i < flaps.length; i++) {
+        const f = flaps[i];
         const poly = frame.flaps[i];
         if (poly) {
           f.style.display = '';
@@ -282,8 +303,7 @@ export function createCrumpleOverlay(host: HTMLElement): CrumpleOverlay {
         } else {
           f.style.display = 'none';
         }
-      });
-      mesh.innerHTML = frame.meshMarkup;
+      }
     },
   };
 }

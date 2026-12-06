@@ -14,6 +14,8 @@ import { ShopSheet } from './shop-sheet';
 import { DebugPanel } from './debug-panel';
 import { SceneSwitch } from '../../core/scene-switch';
 import { PageRoll, PaperRollDirective, RollSide } from '../../core/page-roll';
+import { SheetPages } from '../../core/sheet-pages';
+import { Mascot } from '../../core/mascot';
 import { City, DAYTIME_MODES, Daytime, DaytimeMode, PHASE_ICONS, Place } from '../../core/daytime';
 
 const SEEN_KEY = 'santa.tree.seen';
@@ -98,7 +100,13 @@ function readSeen(): Record<string, string> | null {
                 [snowfall]="shownSnow()"
                 [daytime]="daytime.sun()"
                 [cabinLights]="shownLights()"
-                [paused]="sheet()?.kind === 'shop' || sheet()?.kind === 'wallet' || pageRoll.rolling()"
+                [paused]="
+                  sheet()?.kind === 'shop' ||
+                  sheet()?.kind === 'wallet' ||
+                  !!sheets.active() ||
+                  mascot.sheetOpen() ||
+                  pageRoll.rolling()
+                "
                 (cabinClick)="openLights()"
                 (padClick)="openPad($event)"
                 (focused)="cornerFocused.set(true)"
@@ -170,28 +178,35 @@ function readSeen(): Record<string, string> | null {
     }
 
     @if (sheet(); as s) {
-      <div
-        #sheetBackdrop
-        class="sheet-backdrop"
-        [class.clear]="s.kind === 'lights'"
-        tabindex="-1"
-        (click)="backdropClick()"
-        (keydown.escape)="closeSheet()"
-      ></div>
-      @let tall = isTallSheet(s.kind);
-      @let side = sheetSide(s.kind);
-      <div
-        #sheetEl
-        class="sheet"
-        [class.compact]="s.kind === 'lights'"
-        [class.tall]="tall"
-        [class.pop-card]="side === 'pop'"
-        paperRoll
-        [paperRollBackdrop]="sheetBackdrop"
-        [paperRollOvershoot]="tall || side === 'pop' ? 0 : 20"
-        [paperRollSide]="side"
-        role="dialog"
-      >
+      @let sheetKey =
+        s.kind === 'pad'
+          ? 'pad:' + s.corner
+          : s.kind === 'ball'
+            ? 'ball:' + s.ball.id
+            : s.kind;
+      @for (k of [sheetKey]; track k) {
+        <div
+          #sheetBackdrop
+          class="sheet-backdrop"
+          [class.clear]="s.kind === 'lights'"
+          tabindex="-1"
+          (click)="backdropClick()"
+          (keydown.escape)="closeSheet()"
+        ></div>
+        @let tall = isTallSheet(s.kind);
+        @let side = sheetSide(s.kind);
+        <div
+          #sheetEl
+          class="sheet"
+          [class.compact]="s.kind === 'lights'"
+          [class.tall]="tall"
+          [class.pop-card]="side === 'pop'"
+          paperRoll
+          [paperRollBackdrop]="sheetBackdrop"
+          [paperRollOvershoot]="tall || side === 'pop' ? 0 : 20"
+          [paperRollSide]="side"
+          role="dialog"
+        >
         @if (!tall) {
           <button
             type="button"
@@ -513,6 +528,7 @@ function readSeen(): Record<string, string> | null {
           ✕
         </button>
       }
+      }
     }
   `,
 })
@@ -534,6 +550,8 @@ export class TreePanel {
   protected readonly debugTools = computed(() => !!this.store.me()?.debug);
   private readonly sceneSwitch = inject(SceneSwitch);
   protected readonly pageRoll = inject(PageRoll);
+  protected readonly sheets = inject(SheetPages);
+  protected readonly mascot = inject(Mascot);
   /** Debug: 3D / 2D / no scene; `?scene=` works for everybody, the stored choice only for admins */
   protected readonly sceneMode = computed(() => {
     const mode = this.sceneSwitch.mode();
@@ -829,7 +847,21 @@ export class TreePanel {
    * the same tap, and it lands on the backdrop that has just appeared under the finger:
    * the sheet (e.g. cabin lights or star) closed at once. That click is not the user's.
    */
-  protected openSheet(sheet: NonNullable<Sheet>): void {
+  private sheetSeq = 0;
+
+  protected async openSheet(sheet: NonNullable<Sheet>): Promise<void> {
+    const cur = this.sheet();
+    if (
+      cur &&
+      cur.kind === sheet.kind &&
+      (sheet.kind !== 'pad' || (cur.kind === 'pad' && cur.corner === sheet.corner)) &&
+      (sheet.kind !== 'ball' || (cur.kind === 'ball' && cur.ball.id === sheet.ball.id))
+    ) {
+      return;
+    }
+    const seq = ++this.sheetSeq;
+    if (cur) await this.closeSheet();
+    if (seq !== this.sheetSeq || this.sheet()) return;
     this.sheetClosing.set(false);
     this.sheetOpenedAt = performance.now();
     this.sheet.set(sheet);
@@ -937,10 +969,7 @@ export class TreePanel {
 
   async openShop(): Promise<void> {
     this.tg.haptic('light');
-    const cur = this.sheet();
-    if (cur && !this.isTallSheet(cur.kind)) await this.closeSheet();
-    this.openSheet({ kind: 'shop' });
-    this.sheetEl()?.nativeElement?.scrollTo(0, 0);
+    await this.openSheet({ kind: 'shop' });
   }
 
   /** From the shop: close it and let the user pick a yard place for the figure */
@@ -1039,9 +1068,10 @@ export class TreePanel {
 
   async openWallet(): Promise<void> {
     this.tg.haptic('light');
-    this.openSheet({ kind: 'wallet' });
+    const req = this.api.mandarins();
+    await this.openSheet({ kind: 'wallet' });
     try {
-      const { history } = await this.api.mandarins();
+      const { history } = await req;
       if (this.sheet()?.kind === 'wallet') this.sheet.set({ kind: 'wallet', history });
     } catch {}
   }

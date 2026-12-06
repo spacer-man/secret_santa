@@ -107,6 +107,7 @@ function animateRoll(spec: RollSpec): () => void {
   const { el, roll, dir, side, duration, overshoot, centerX, backdrop, onFinish } = spec;
   let rafId = 0;
   let timerId = 0;
+  let ro: ResizeObserver | undefined;
   let done = false;
   let crumple: CrumpleOverlay | null = null;
 
@@ -118,6 +119,10 @@ function animateRoll(spec: RollSpec): () => void {
     if (timerId) {
       clearTimeout(timerId);
       timerId = 0;
+    }
+    if (ro) {
+      ro.disconnect();
+      ro = undefined;
     }
   };
 
@@ -136,16 +141,22 @@ function animateRoll(spec: RollSpec): () => void {
 
   const startLoop = () => {
     if (done) return;
-    const rect = el.getBoundingClientRect();
+    let cur = el.getBoundingClientRect();
     const vh = window.innerHeight || 800;
-    const h = rect.height;
-    const w = rect.width;
+    const h = cur.height;
+    const w = cur.width;
     if (h <= 0 || w <= 0) {
       finish();
       return;
     }
 
-    el.style.willChange = side === 'pop' ? 'transform, clip-path, opacity' : 'clip-path';
+    el.style.willChange = side === 'pop' ? 'transform, clip-path, opacity' : 'clip-path, transform';
+    if (side !== 'pop') {
+      el.style.contain = el.classList.contains('sheet') ? 'layout style' : 'style';
+      if (dir === 'in' && el.scrollTop === 0 && el.classList.contains('sheet')) {
+        el.style.overflowY = 'hidden';
+      }
+    }
     if (backdrop) {
       if (dir === 'in') {
         backdrop.style.opacity = '0';
@@ -156,17 +167,42 @@ function animateRoll(spec: RollSpec): () => void {
       if (dir === 'out') backdrop.style.pointerEvents = 'none';
     }
 
+    let onResizeBox: ((r: DOMRect) => void) | undefined;
+    if (side !== 'pop' && typeof ResizeObserver !== 'undefined') {
+      let dirty = false;
+      ro = new ResizeObserver(() => {
+        if (done || dirty) return;
+        dirty = true;
+        queueMicrotask(() => {
+          dirty = false;
+          if (done) return;
+          cur = el.getBoundingClientRect();
+          onResizeBox?.(cur);
+        });
+      });
+      ro.observe(el);
+    }
+
     let apply: (p: number) => void;
     if (side === 'pop') {
       const fx = crumple ?? (crumple = createCrumpleOverlay(el));
+      let lastPopStep = -1;
+      let lastPopOp = '';
       apply = (p: number) => {
         const stepIdx =
           dir === 'in'
             ? Math.min(5, Math.floor(p * 6))
             : Math.max(0, Math.min(5, Math.floor((1 - p) * 6)));
-        fx.applyStep(stepIdx);
-        el.style.opacity =
+        if (stepIdx !== lastPopStep) {
+          lastPopStep = stepIdx;
+          fx.applyStep(stepIdx);
+        }
+        const op =
           dir === 'in' ? '1' : p > 0.85 ? String(Math.max(0, 1 - (p - 0.85) / 0.15)) : '1';
+        if (op !== lastPopOp) {
+          lastPopOp = op;
+          el.style.opacity = op;
+        }
       };
     } else if (side === 'left' || side === 'right') {
       const sideRoll = roll!;
@@ -191,14 +227,13 @@ function animateRoll(spec: RollSpec): () => void {
           syncRollVisual(sideRoll, side, rw, rH);
         }
       };
-      syncSideBox(rect);
+      syncSideBox(cur);
+      onResizeBox = syncSideBox;
 
       const fromRight = side === 'right';
       const clipFn = fromRight ? clipRight : clipLeft;
       apply = (p: number) => {
-        const cur = el.getBoundingClientRect();
         const cw = cur.width || w;
-        syncSideBox(cur);
         const xStart = (dir === 'out') === fromRight ? cur.left : cur.right;
         const xEnd = (dir === 'out') === fromRight ? cur.right : cur.left;
         const e = dir === 'out' ? easeInOut(p) : easeOutCubic(p);
@@ -243,12 +278,11 @@ function animateRoll(spec: RollSpec): () => void {
           syncRollVisual(sideRoll, 'bottom', r.width, rh);
         }
       };
-      syncBottomBox(rect);
+      syncBottomBox(cur);
+      onResizeBox = syncBottomBox;
 
       apply = (p: number) => {
-        const cur = el.getBoundingClientRect();
         const ch = cur.height || h;
-        syncBottomBox(cur);
         const topEdge = Math.max(cur.top, 0);
         const botEdge = Math.max(topEdge, Math.min(cur.bottom, vh - (spec.bottomInset ?? 0)));
         const yStart = dir === 'out' ? topEdge : botEdge;
@@ -297,13 +331,12 @@ function animateRoll(spec: RollSpec): () => void {
       } else {
         topRoll.style.top = '0px';
         topRoll.style.height = '';
-        syncTopBox(rect);
+        syncTopBox(cur);
       }
+      onResizeBox = syncTopBox;
 
       apply = (p: number) => {
-        const cur = el.getBoundingClientRect();
         const ch = cur.height || h;
-        syncTopBox(cur);
         const topEdge = Math.max(cur.top, 0);
         const botEdge = Math.max(topEdge, Math.min(cur.bottom, vh - (spec.bottomInset ?? 0)));
         const yStart = dir === 'out' ? botEdge : topEdge;
@@ -400,8 +433,26 @@ export class PageRoll {
   private rollEl?: HTMLElement;
   private cancelPageAnim?: () => void;
   private seq = 0;
+  private activeRolls = 0;
+  private releasePageRoll?: () => void;
   private waitingForIn = false;
   private readonly activeOverlays = new WeakMap<HTMLElement, () => void>();
+
+  private trackRoll(): () => void {
+    let released = false;
+    if (++this.activeRolls === 1) {
+      this.rolling.set(true);
+      document.documentElement.classList.add('rolling');
+    }
+    return () => {
+      if (released) return;
+      released = true;
+      if (this.activeRolls > 0 && --this.activeRolls === 0) {
+        this.rolling.set(false);
+        document.documentElement.classList.remove('rolling');
+      }
+    };
+  }
 
   constructor() {
     this.router.events
@@ -435,21 +486,28 @@ export class PageRoll {
   ): void {
     this.cancelElement(el);
     el.style.pointerEvents = '';
+    el.style.visibility = '';
     if (this.reducedMotion()) {
       el.style.clipPath = '';
       el.style.transform = '';
       el.style.opacity = '';
+      el.style.contain = '';
+      el.style.overflowY = '';
       if (backdrop) backdrop.style.opacity = '';
       return;
     }
     const z = (Number(getComputedStyle(el).zIndex) || 31) + 1;
     const roll = side === 'pop' ? null : createRollDom(z, side);
+    const releaseRoll = this.trackRoll();
     let stopped = false;
     const clearStyles = () => {
       el.style.clipPath = '';
       el.style.transform = '';
       el.style.opacity = '';
       el.style.willChange = '';
+      el.style.contain = '';
+      el.style.overflowY = '';
+      el.style.visibility = '';
       el.style.pointerEvents = '';
       if (backdrop) {
         backdrop.style.opacity = '';
@@ -471,6 +529,7 @@ export class PageRoll {
         this.activeOverlays.delete(el);
         roll?.remove();
         clearStyles();
+        releaseRoll();
       },
     });
     this.activeOverlays.set(el, () => {
@@ -479,6 +538,7 @@ export class PageRoll {
       cancel();
       roll?.remove();
       clearStyles();
+      releaseRoll();
     });
   }
 
@@ -495,6 +555,7 @@ export class PageRoll {
 
     const z = (Number(getComputedStyle(el).zIndex) || 31) + 1;
     const roll = side === 'pop' ? null : createRollDom(z, side);
+    const releaseRoll = this.trackRoll();
     return new Promise<void>((resolve) => {
       let settled = false;
       const done = () => {
@@ -503,8 +564,14 @@ export class PageRoll {
         this.activeOverlays.delete(el);
         roll?.remove();
         el.style.pointerEvents = '';
+        el.style.clipPath = '';
         el.style.transform = '';
         el.style.opacity = '';
+        el.style.willChange = '';
+        el.style.contain = '';
+        el.style.overflowY = '';
+        el.style.visibility = 'hidden';
+        releaseRoll();
         resolve();
       };
       const cancel = animateRoll({
@@ -536,6 +603,9 @@ export class PageRoll {
     el.style.transform = '';
     el.style.opacity = '';
     el.style.willChange = '';
+    el.style.contain = '';
+    el.style.overflowY = '';
+    el.style.visibility = '';
   }
 
   rollOut(): Promise<void> {
@@ -549,7 +619,7 @@ export class PageRoll {
     this.waitingForIn = false;
 
     const tabsH = document.querySelector('.tabs')?.getBoundingClientRect().height ?? 0;
-    this.rolling.set(true);
+    this.releasePageRoll ??= this.trackRoll();
 
     return new Promise<void>((resolve) => {
       let resolved = false;
@@ -616,10 +686,12 @@ export class PageRoll {
   private reset(): void {
     this.cancelPageAnim?.();
     this.cancelPageAnim = undefined;
-    this.rolling.set(false);
+    this.releasePageRoll?.();
+    this.releasePageRoll = undefined;
     if (this.pageEl) {
       this.pageEl.style.clipPath = '';
       this.pageEl.style.willChange = '';
+      this.pageEl.style.contain = '';
       this.pageEl.style.pointerEvents = '';
     }
     if (this.rollEl) {

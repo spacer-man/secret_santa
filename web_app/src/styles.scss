@@ -3081,8 +3081,8 @@ svg.hm-field {
 .mascot-fab {
   position: fixed;
   z-index: 12;
-  right: max(0.7rem, calc(50% - 17.3rem));
-  bottom: calc(4.8rem + env(safe-area-inset-bottom));
+  right: max(1.2rem, calc(50% - 16.75rem));
+  bottom: calc(5.5rem + env(safe-area-inset-bottom));
   width: 3.7rem;
   height: 3.7rem;
   padding: 0;
@@ -3434,22 +3434,52 @@ svg.hm.hm-free {
   opacity: 0;
   pointer-events: none;
   transform-origin: 50% 0%;
-  filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.28)) drop-shadow(0 -1px 3px rgba(0, 0, 0, 0.12));
+  will-change: transform, opacity;
+}
+.paper-roll::after {
+  content: '';
+  position: absolute;
+  left: 2%;
+  right: 2%;
+  top: 90%;
+  height: 14px;
+  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.24), transparent);
+  pointer-events: none;
 }
 .paper-roll.side-bottom {
   transform-origin: 50% 100%;
-  filter: drop-shadow(0 -6px 10px rgba(0, 0, 0, 0.28)) drop-shadow(0 2px 3px rgba(0, 0, 0, 0.12));
+}
+.paper-roll.side-bottom::after {
+  top: auto;
+  bottom: 90%;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.24), transparent);
 }
 .paper-roll.side-left,
 .paper-roll.side-right {
   width: 1.62rem;
   height: auto;
   transform-origin: 0% 50%;
-  filter: drop-shadow(5px 4px 10px rgba(0, 0, 0, 0.28)) drop-shadow(-2px 0 4px rgba(0, 0, 0, 0.14));
+}
+.paper-roll.side-left::after {
+  top: 2%;
+  bottom: 2%;
+  left: 90%;
+  right: auto;
+  width: 14px;
+  height: auto;
+  background: linear-gradient(to right, rgba(0, 0, 0, 0.24), transparent);
 }
 .paper-roll.side-right {
   transform-origin: 50% 50%;
-  filter: drop-shadow(-5px 4px 10px rgba(0, 0, 0, 0.28)) drop-shadow(2px 0 4px rgba(0, 0, 0, 0.14));
+}
+.paper-roll.side-right::after {
+  top: 2%;
+  bottom: 2%;
+  right: 90%;
+  left: auto;
+  width: 14px;
+  height: auto;
+  background: linear-gradient(to left, rgba(0, 0, 0, 0.24), transparent);
 }
 .page-roll {
   left: 50%;
@@ -3464,6 +3494,7 @@ svg.hm.hm-free {
   pointer-events: none;
   z-index: 6;
   overflow: hidden;
+  contain: strict;
 }
 .paper-crumple-wad,
 .paper-crumple-flap,
@@ -3482,24 +3513,33 @@ svg.hm.hm-free {
   background-color: var(--paper-2);
   background-image: var(--paper-grain, none), var(--roll-grain, none);
   background-size: 128px 128px;
-  filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.36));
 }
 @media (min-width: 37rem) {
   .page-roll {
     width: min(36rem, calc(100% - 0.9rem));
   }
 }
-:root[data-theme='dark'] .paper-roll {
-  filter: drop-shadow(0 7px 12px rgba(0, 0, 0, 0.55)) drop-shadow(0 -1px 4px rgba(0, 0, 0, 0.28));
+:root[data-theme='dark'] .paper-roll::after {
+  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.45), transparent);
 }
-:root[data-theme='dark'] .paper-roll.side-bottom {
-  filter: drop-shadow(0 -7px 12px rgba(0, 0, 0, 0.55)) drop-shadow(0 2px 4px rgba(0, 0, 0, 0.28));
+:root[data-theme='dark'] .paper-roll.side-bottom::after {
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.45), transparent);
 }
-:root[data-theme='dark'] .paper-roll.side-left {
-  filter: drop-shadow(6px 4px 12px rgba(0, 0, 0, 0.55)) drop-shadow(-2px 0 4px rgba(0, 0, 0, 0.28));
+:root[data-theme='dark'] .paper-roll.side-left::after {
+  background: linear-gradient(to right, rgba(0, 0, 0, 0.45), transparent);
 }
-:root[data-theme='dark'] .paper-roll.side-right {
-  filter: drop-shadow(-6px 4px 12px rgba(0, 0, 0, 0.55)) drop-shadow(2px 0 4px rgba(0, 0, 0, 0.28));
+:root[data-theme='dark'] .paper-roll.side-right::after {
+  background: linear-gradient(to left, rgba(0, 0, 0, 0.45), transparent);
+}
+:root.rolling .card,
+:root.rolling .sheet,
+:root.rolling .snow-btn {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+:root.rolling svg.hm,
+:root.rolling .mascot-fab {
+  animation-play-state: paused;
 }
 .paper-roll-core {
   position: relative;

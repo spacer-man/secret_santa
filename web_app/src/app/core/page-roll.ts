@@ -20,10 +20,8 @@ import { filter } from 'rxjs';
 import { paperRollGraphic } from './handmade';
 import { CrumpleOverlay, createCrumpleOverlay } from './paper-crumple';
 
-const ROLL_UP_MS = 210;
-const ROLL_DOWN_MS = 260;
-const CRUMPLE_IN_MS = 370;
-const CRUMPLE_OUT_MS = 280;
+const ROLL_MS = 260;
+const CRUMPLE_MS = 370;
 
 export type RollSide = 'top' | 'bottom' | 'left' | 'right' | 'pop';
 
@@ -457,7 +455,7 @@ export class PageRoll {
       roll,
       dir: 'in',
       side,
-      duration: side === 'pop' ? CRUMPLE_IN_MS : ROLL_DOWN_MS,
+      duration: side === 'pop' ? CRUMPLE_MS : ROLL_MS,
       overshoot,
       centerX: false,
       backdrop,
@@ -508,7 +506,7 @@ export class PageRoll {
         roll,
         dir: 'out',
         side,
-        duration: side === 'pop' ? CRUMPLE_OUT_MS : ROLL_UP_MS,
+        duration: side === 'pop' ? CRUMPLE_MS : ROLL_MS,
         overshoot,
         centerX: false,
         backdrop,
@@ -569,7 +567,7 @@ export class PageRoll {
         roll,
         dir: 'out',
         side: 'top',
-        duration: ROLL_UP_MS,
+        duration: ROLL_MS,
         overshoot: 0,
         centerX: true,
         bottomInset: tabsH,
@@ -598,7 +596,7 @@ export class PageRoll {
       roll,
       dir: 'in',
       side: 'top',
-      duration: ROLL_DOWN_MS,
+      duration: ROLL_MS,
       overshoot: 0,
       centerX: true,
       bottomInset: tabsH,

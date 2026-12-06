@@ -144,21 +144,38 @@ function animateRoll(spec: RollSpec): () => void {
 
     let apply: (p: number) => void;
     if (side === 'left' || side === 'right') {
-      roll.style.top = `${rect.top.toFixed(1)}px`;
+      // Top cap protrudes slightly above the card to look three-dimensional, while the bottom stays flush.
+      const topExtra = 7;
       roll.style.left = '0px';
-      roll.style.height = `${h.toFixed(1)}px`;
       roll.style.width = '';
+      let lastTop = -1;
+      let lastH = -1;
       const rw = roll.getBoundingClientRect().width || 26;
-      syncRollVisual(roll, side, rw, h);
+      const syncSideBox = (r: DOMRect) => {
+        if (r.height <= 0) return;
+        const rTop = r.top - topExtra;
+        const rH = r.height + topExtra;
+        if (Math.abs(rTop - lastTop) > 0.4 || Math.abs(rH - lastH) > 0.4) {
+          lastTop = rTop;
+          lastH = rH;
+          roll.style.top = `${rTop.toFixed(1)}px`;
+          roll.style.height = `${rH.toFixed(1)}px`;
+          syncRollVisual(roll, side, rw, rH);
+        }
+      };
+      syncSideBox(rect);
 
       const fromRight = side === 'right';
-      const xStart = (dir === 'out') === fromRight ? rect.left : rect.right;
-      const xEnd = (dir === 'out') === fromRight ? rect.right : rect.left;
       const clipFn = fromRight ? clipRight : clipLeft;
       apply = (p: number) => {
+        const cur = el.getBoundingClientRect();
+        const cw = cur.width || w;
+        syncSideBox(cur);
+        const xStart = (dir === 'out') === fromRight ? cur.left : cur.right;
+        const xEnd = (dir === 'out') === fromRight ? cur.right : cur.left;
         const e = dir === 'out' ? easeInOut(p) : easeOutCubic(p);
         const x = xStart + (xEnd - xStart) * e;
-        const clipPx = fromRight ? Math.max(0, x - rect.left) : Math.max(0, w - (x - rect.left));
+        const clipPx = fromRight ? Math.max(0, x - cur.left) : Math.max(0, cw - (x - cur.left));
         const scaleX = dir === 'out' ? 0.65 + 0.45 * e : 1.1 - 0.55 * e;
         const rollLeft = fromRight
           ? dir === 'out'
@@ -169,7 +186,7 @@ function animateRoll(spec: RollSpec): () => void {
             : Math.max(xStart, x - 12 * (1 - e));
         el.style.clipPath =
           p >= 1 && dir === 'out'
-            ? clipFn(overshoot, w + overshoot + 8)
+            ? clipFn(overshoot, cw + overshoot + 8)
             : clipFn(overshoot, clipPx);
         roll.style.transform = `translate3d(${rollLeft.toFixed(1)}px, 0px, 0) scaleX(${scaleX.toFixed(2)})`;
         roll.style.opacity =

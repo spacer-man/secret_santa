@@ -1184,8 +1184,8 @@ function paperGrain(size = 128): void {
     );
   });
 
-  // Richer dual-tone paper tooth + fibers for the rolled scroll cylinder so grain stands out clearly
-  // on both dark and light themes.
+  // Subtle dual-tone paper tooth + fibers for the rolled scroll cylinder so texture reads gently
+  // on both dark and light themes without visual noise.
   const rCanvas = document.createElement('canvas');
   rCanvas.width = rCanvas.height = size;
   const rCtx = rCanvas.getContext('2d');
@@ -1200,30 +1200,30 @@ function paperGrain(size = 128): void {
       const speck = v * 0.72 + coarse * 0.28;
       const j = idx * 4;
       if (speck > 0.52) {
-        // Light paper fiber flecks (visible on dark cylinder)
+        // Light paper fiber flecks
         rd[j] = 246;
         rd[j + 1] = 238;
         rd[j + 2] = 224;
-        rd[j + 3] = Math.round(((speck - 0.52) / 0.48) * 64);
+        rd[j + 3] = Math.round(((speck - 0.52) / 0.48) * 28);
       } else {
-        // Dark ink/cellulose pores (visible on light theme & highlights)
+        // Dark ink/cellulose pores
         rd[j] = 20;
         rd[j + 1] = 16;
         rd[j + 2] = 11;
-        rd[j + 3] = Math.round(((0.52 - speck) / 0.52) * 76);
+        rd[j + 3] = Math.round(((0.52 - speck) / 0.52) * 34);
       }
     }
   }
   rCtx.putImageData(rImg, 0, 0);
-  // Short organic paper fibers across the tile
-  for (let i = 0; i < 42; i++) {
+  // Subtle short paper fibers across the tile
+  for (let i = 0; i < 26; i++) {
     const fx = hash(i * 11.3 + 2.1) * size;
     const fy = hash(i * 7.9 + 5.4) * size;
-    const len = 2.5 + hash(i * 3.7 + 1.2) * 5;
+    const len = 2.5 + hash(i * 3.7 + 1.2) * 4.5;
     const ang = hash(i * 17.1 + 8.3) * Math.PI * 2;
     const light = i % 2 === 0;
-    rCtx.strokeStyle = light ? 'rgba(248, 240, 226, 0.2)' : 'rgba(22, 18, 12, 0.24)';
-    rCtx.lineWidth = 0.85;
+    rCtx.strokeStyle = light ? 'rgba(248, 240, 226, 0.09)' : 'rgba(22, 18, 12, 0.11)';
+    rCtx.lineWidth = 0.8;
     rCtx.beginPath();
     rCtx.moveTo(fx, fy);
     rCtx.lineTo(fx + Math.cos(ang) * len, fy + Math.sin(ang) * len);
@@ -1966,7 +1966,7 @@ export function paperRollGraphic(
 
   const svg =
     `<svg class="hm-roll-svg" width="${r1(w)}" height="${r1(h)}" viewBox="0 0 ${r1(w)} ${r1(h)}" aria-hidden="true">` +
-    `<g opacity="0.28">${fibers}</g>` +
+    `<g opacity="0.13">${fibers}</g>` +
     outlines +
     endCoil(cap, seed + 11) +
     endCoil(L - cap, seed + 29) +

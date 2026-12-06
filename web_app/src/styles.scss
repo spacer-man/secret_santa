@@ -1244,6 +1244,7 @@ blockquote {
   -webkit-overflow-scrolling: touch;
 }
 .sheet.tall .page-title {
+  width: auto;
   margin-inline: 2.6rem;
   padding-inline: 0;
 }
@@ -3610,10 +3611,6 @@ svg.hm.hm-free {
   display: block;
   overflow: visible;
   --hm: var(--rule);
-  -webkit-mask-image: var(--hm-grain);
-  mask-image: var(--hm-grain);
-  -webkit-mask-size: 160px 160px;
-  mask-size: 160px 160px;
 }
 .hm-roll-end {
   fill: var(--paper-2);

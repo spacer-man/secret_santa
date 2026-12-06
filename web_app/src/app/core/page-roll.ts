@@ -373,15 +373,20 @@ function animateRoll(spec: RollSpec): () => void {
     }
 
     const startedAt = performance.now();
-    let t0 = dir === 'in' ? -1 : startedAt;
+    let lastNow = -1;
+    let accMs = 0;
     const step = (now: number) => {
       if (done) return;
-      if (t0 < 0) {
-        t0 = now - startedAt > 50 ? now - 16 : startedAt;
-        if (timerId) clearTimeout(timerId);
-        timerId = window.setTimeout(finish, Math.max(60, duration - (now - t0)) + 180);
+      if (lastNow < 0) {
+        lastNow = now;
+        const firstDt =
+          dir === 'in' && now - startedAt > 50 ? 16 : Math.min(Math.max(0, now - startedAt), 42);
+        accMs = firstDt;
+      } else {
+        accMs += Math.min(Math.max(0, now - lastNow), 42);
+        lastNow = now;
       }
-      const p = Math.min(1, (now - t0) / duration);
+      const p = Math.min(1, accMs / duration);
       apply(p);
       if (p < 1) {
         rafId = requestAnimationFrame(step);
@@ -392,7 +397,7 @@ function animateRoll(spec: RollSpec): () => void {
 
     apply(0);
     rafId = requestAnimationFrame(step);
-    timerId = window.setTimeout(finish, dir === 'in' ? duration + 600 : duration + 180);
+    timerId = window.setTimeout(finish, duration * 5 + 400);
   };
 
   if (dir === 'in') {

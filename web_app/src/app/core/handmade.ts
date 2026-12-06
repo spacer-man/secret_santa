@@ -36,7 +36,10 @@ type Kind =
 
 /** What is drawn where. Colours come from CSS (`--hm`, see styles.scss) */
 const RULES: [selector: string, kind: Kind][] = [
-  ['.festive, .gift-card, .letter-stamp, .mascot-modal, .mascot-toast-card, .sheet.pop-card', 'stamp'],
+  [
+    '.festive, .gift-card, .letter-stamp, .mascot-modal, .mascot-toast-card, .sheet.pop-card',
+    'stamp',
+  ],
   // Filled buttons and marks: pencil hatching
   ['.btn-primary, .card-btn.price, .card-btn.primary, .toast', 'ink-block'],
   // Dashed-looking secondary actions: one light line
@@ -102,7 +105,8 @@ function classAffectsDrawing(oldVal: string | null, el: Element): boolean {
 }
 
 /** What "boils": a few variants of the drawing are shown in turn, as in drawn animation */
-const BOILING = '.seal, .btn-primary, .doodle, .load-bar, .load-bar > span, .hero-emoji, .sheet-emoji';
+const BOILING =
+  '.seal, .btn-primary, .doodle, .load-bar, .load-bar > span, .hero-emoji, .sheet-emoji';
 /**
  * Every boiling drawing is "free": each variant is its own layer and CSS switches them
  * (the compositor does it, not a timer). It goes on while the page is busy (the loading
@@ -458,9 +462,7 @@ function appendWavy(a0: Pt, bend: Pt, a1: Pt, copy: number, i: number, seed: num
     const t = k / n;
     const u = 1 - t;
     const off =
-      noise1(k * 0.8 + i * 7.3 + copy * 31.7 + seed * 2.9) *
-      sway[copy] *
-      Math.min(1, t * 4, u * 4);
+      noise1(k * 0.8 + i * 7.3 + copy * 31.7 + seed * 2.9) * sway[copy] * Math.min(1, t * 4, u * 4);
     out += `L${r1(u * u * a0[0] + 2 * u * t * bend[0] + t * t * a1[0] + nx * off)} ${r1(
       u * u * a0[1] + 2 * u * t * bend[1] + t * t * a1[1] + ny * off,
     )}`;
@@ -591,6 +593,7 @@ function draw(
   seed: number,
   press = false,
   seqAnim = false,
+  titleSpan?: readonly [number, number],
 ): string {
   const bold = press ? 1.4 : 1;
   switch (kind) {
@@ -676,15 +679,22 @@ function draw(
       );
     case 'title': {
       // Two rules on both sides of the text
-      const range = document.createRange();
-      range.selectNodeContents(el);
-      const svg = el.querySelector(':scope > svg.hm');
-      if (svg) range.setStartAfter(svg);
-      const text = range.getBoundingClientRect();
-      const box = el.getBoundingClientRect();
-      const gap = 11;
+      let a: number;
+      let b: number;
+      if (titleSpan) {
+        [a, b] = titleSpan;
+      } else {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const svg = el.querySelector(':scope > svg.hm');
+        if (svg) range.setStartAfter(svg);
+        const text = range.getBoundingClientRect();
+        const box = el.getBoundingClientRect();
+        const gap = 11;
+        a = text.left - box.left - gap;
+        b = text.right - box.left + gap;
+      }
       const y = h / 2 + 1;
-      const [a, b] = [text.left - box.left - gap, text.right - box.left + gap];
       let out = '';
       if (a > 14) out += line(0, y, a, y, { w: 1.9, seed, taper: 0.8 });
       if (w - b > 14) out += line(b, y, w, y, { w: 1.9, seed: seed + 9, taper: 0.8 });
@@ -1231,10 +1241,7 @@ function paperGrain(size = 128): void {
   }
   rCanvas.toBlob((blob) => {
     if (!blob) return;
-    document.documentElement.style.setProperty(
-      '--roll-grain',
-      `url(${URL.createObjectURL(blob)})`,
-    );
+    document.documentElement.style.setProperty('--roll-grain', `url(${URL.createObjectURL(blob)})`);
   });
 }
 
@@ -1278,14 +1285,21 @@ export class Handmade {
     // Changes inside drawings or ticking countdown digits never move drawn shapes around:
     // ignore SVG mutations and characterData outside titles (ResizeObserver handles box changes)
     this.observer = new MutationObserver((records) => {
+      const isFxNode = (n: Node) =>
+        n instanceof Element &&
+        (n.classList.contains('paper-roll') || n.classList.contains('paper-crumple-fx'));
       const relevant = records.some((r) => {
         if (r.target instanceof SVGElement) return false;
+        if (r.target instanceof Element && r.target.closest('.paper-roll, .paper-crumple-fx'))
+          return false;
         if (r.type === 'childList') {
           for (let i = 0; i < r.addedNodes.length; i++) {
-            if (!(r.addedNodes[i] instanceof SVGElement)) return true;
+            const n = r.addedNodes[i];
+            if (!(n instanceof SVGElement) && !isFxNode(n)) return true;
           }
           for (let i = 0; i < r.removedNodes.length; i++) {
-            if (!(r.removedNodes[i] instanceof SVGElement)) return true;
+            const n = r.removedNodes[i];
+            if (!(n instanceof SVGElement) && !isFxNode(n)) return true;
           }
           return false;
         }
@@ -1320,7 +1334,8 @@ export class Handmade {
       toothMask('--m-grain', tooth, 0.56);
       toothMask('--m-grain-dark', tooth, 0.76);
     };
-    if (typeof requestIdleCallback === 'function') requestIdleCallback(buildGrain, { timeout: 450 });
+    if (typeof requestIdleCallback === 'function')
+      requestIdleCallback(buildGrain, { timeout: 450 });
     else setTimeout(buildGrain, 120);
   }
 
@@ -1392,7 +1407,14 @@ export class Handmade {
   }
 
   private redrawBatch(els: HTMLElement[], force = false): void {
-    const boxes: { el: HTMLElement; w: number; h: number; left: number; top: number }[] = [];
+    const boxes: {
+      el: HTMLElement;
+      w: number;
+      h: number;
+      left: number;
+      top: number;
+      titleSpan?: readonly [number, number];
+    }[] = [];
     for (let i = 0; i < els.length; i++) {
       const el = els[i];
       const d = this.drawings.get(el);
@@ -1402,7 +1424,17 @@ export class Handmade {
       if (!w || !h) continue;
       const left = d.kind === 'field' ? el.offsetLeft - PAD : 0;
       const top = d.kind === 'field' ? el.offsetTop - PAD : 0;
-      boxes.push({ el, w, h, left, top });
+      let titleSpan: [number, number] | undefined;
+      if (d.kind === 'title') {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const svg = el.querySelector(':scope > svg.hm');
+        if (svg) range.setStartAfter(svg);
+        const text = range.getBoundingClientRect();
+        const box = el.getBoundingClientRect();
+        titleSpan = [text.left - box.left - 11, text.right - box.left + 11];
+      }
+      boxes.push({ el, w, h, left, top, titleSpan });
     }
     for (let i = 0; i < boxes.length; i++) {
       const b = boxes[i];
@@ -1418,7 +1450,13 @@ export class Handmade {
     el: HTMLElement,
     force = false,
     animate = 0,
-    box?: { w: number; h: number; left: number; top: number },
+    box?: {
+      w: number;
+      h: number;
+      left: number;
+      top: number;
+      titleSpan?: readonly [number, number];
+    },
   ): void {
     const d = this.drawings.get(el);
     if (!d) return;
@@ -1440,7 +1478,7 @@ export class Handmade {
     d.svg.setAttribute('height', String(keyH + PAD * 2));
     d.svg.setAttribute('viewBox', `${-PAD} ${-PAD} ${w + PAD * 2} ${keyH + PAD * 2}`);
     let html = '';
-    const { markups, pieces } = this.render(el, d, w, h, d.nonce, d.press);
+    const { markups, pieces } = this.render(el, d, w, h, d.nonce, d.press, box?.titleSpan);
     const free = d.free && !CALM;
     if (free) {
       // The first variant stays in the drawing, the others go to their own layers
@@ -1484,6 +1522,7 @@ export class Handmade {
     h: number,
     nonce: number,
     press: boolean,
+    titleSpan?: readonly [number, number],
   ): Rendered {
     const variants = d.boils && !press ? BOIL_VARIANTS : 1;
     const isBtn = el.classList.contains('hm-btn');
@@ -1498,7 +1537,9 @@ export class Handmade {
       hit = { markups: [], pieces: 1 };
       for (let v = 0; v < variants; v++) {
         seq = 0;
-        hit.markups.push(draw(d.kind, el, w, h, seed + v * 101, press, isBtn && v === 0));
+        hit.markups.push(
+          draw(d.kind, el, w, h, seed + v * 101, press, isBtn && v === 0, titleSpan),
+        );
         hit.pieces = Math.max(hit.pieces, seq);
       }
     }
@@ -1719,7 +1760,14 @@ export interface TabSlotBox {
   h: number;
 }
 
-function strokeLine(x0: number, y0: number, x1: number, y1: number, edge: number, seed: number): string {
+function strokeLine(
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  edge: number,
+  seed: number,
+): string {
   const len = Math.hypot(x1 - x0, y1 - y0) || 1;
   const n = Math.max(4, Math.round(len / 12));
   const [nx, ny] = [-(y1 - y0) / len, (x1 - x0) / len];

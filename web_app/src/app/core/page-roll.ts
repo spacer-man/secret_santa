@@ -150,13 +150,7 @@ function animateRoll(spec: RollSpec): () => void {
       return;
     }
 
-    el.style.willChange = side === 'pop' ? 'transform, clip-path, opacity' : 'clip-path, transform';
-    if (side !== 'pop') {
-      el.style.contain = el.classList.contains('sheet') ? 'layout style' : 'style';
-      if (dir === 'in' && el.scrollTop === 0 && el.classList.contains('sheet')) {
-        el.style.overflowY = 'hidden';
-      }
-    }
+    el.style.willChange = side === 'pop' ? 'transform, opacity' : 'clip-path';
     if (backdrop) {
       if (dir === 'in') {
         backdrop.style.opacity = '0';
@@ -365,9 +359,15 @@ function animateRoll(spec: RollSpec): () => void {
       };
     }
 
-    const t0 = performance.now();
+    const startedAt = performance.now();
+    let t0 = dir === 'in' ? -1 : startedAt;
     const step = (now: number) => {
       if (done) return;
+      if (t0 < 0) {
+        t0 = now - startedAt > 50 ? now - 16 : startedAt;
+        if (timerId) clearTimeout(timerId);
+        timerId = window.setTimeout(finish, Math.max(60, duration - (now - t0)) + 180);
+      }
       const p = Math.min(1, (now - t0) / duration);
       apply(p);
       if (p < 1) {
@@ -379,7 +379,7 @@ function animateRoll(spec: RollSpec): () => void {
 
     apply(0);
     rafId = requestAnimationFrame(step);
-    timerId = window.setTimeout(finish, duration + 140);
+    timerId = window.setTimeout(finish, dir === 'in' ? duration + 600 : duration + 180);
   };
 
   if (dir === 'in') {
@@ -433,26 +433,8 @@ export class PageRoll {
   private rollEl?: HTMLElement;
   private cancelPageAnim?: () => void;
   private seq = 0;
-  private activeRolls = 0;
-  private releasePageRoll?: () => void;
   private waitingForIn = false;
   private readonly activeOverlays = new WeakMap<HTMLElement, () => void>();
-
-  private trackRoll(): () => void {
-    let released = false;
-    if (++this.activeRolls === 1) {
-      this.rolling.set(true);
-      document.documentElement.classList.add('rolling');
-    }
-    return () => {
-      if (released) return;
-      released = true;
-      if (this.activeRolls > 0 && --this.activeRolls === 0) {
-        this.rolling.set(false);
-        document.documentElement.classList.remove('rolling');
-      }
-    };
-  }
 
   constructor() {
     this.router.events
@@ -491,22 +473,17 @@ export class PageRoll {
       el.style.clipPath = '';
       el.style.transform = '';
       el.style.opacity = '';
-      el.style.contain = '';
-      el.style.overflowY = '';
       if (backdrop) backdrop.style.opacity = '';
       return;
     }
     const z = (Number(getComputedStyle(el).zIndex) || 31) + 1;
     const roll = side === 'pop' ? null : createRollDom(z, side);
-    const releaseRoll = this.trackRoll();
     let stopped = false;
     const clearStyles = () => {
       el.style.clipPath = '';
       el.style.transform = '';
       el.style.opacity = '';
       el.style.willChange = '';
-      el.style.contain = '';
-      el.style.overflowY = '';
       el.style.visibility = '';
       el.style.pointerEvents = '';
       if (backdrop) {
@@ -529,7 +506,6 @@ export class PageRoll {
         this.activeOverlays.delete(el);
         roll?.remove();
         clearStyles();
-        releaseRoll();
       },
     });
     this.activeOverlays.set(el, () => {
@@ -538,7 +514,6 @@ export class PageRoll {
       cancel();
       roll?.remove();
       clearStyles();
-      releaseRoll();
     });
   }
 
@@ -555,7 +530,6 @@ export class PageRoll {
 
     const z = (Number(getComputedStyle(el).zIndex) || 31) + 1;
     const roll = side === 'pop' ? null : createRollDom(z, side);
-    const releaseRoll = this.trackRoll();
     return new Promise<void>((resolve) => {
       let settled = false;
       const done = () => {
@@ -568,10 +542,7 @@ export class PageRoll {
         el.style.transform = '';
         el.style.opacity = '';
         el.style.willChange = '';
-        el.style.contain = '';
-        el.style.overflowY = '';
         el.style.visibility = 'hidden';
-        releaseRoll();
         resolve();
       };
       const cancel = animateRoll({
@@ -603,8 +574,6 @@ export class PageRoll {
     el.style.transform = '';
     el.style.opacity = '';
     el.style.willChange = '';
-    el.style.contain = '';
-    el.style.overflowY = '';
     el.style.visibility = '';
   }
 
@@ -619,7 +588,7 @@ export class PageRoll {
     this.waitingForIn = false;
 
     const tabsH = document.querySelector('.tabs')?.getBoundingClientRect().height ?? 0;
-    this.releasePageRoll ??= this.trackRoll();
+    this.rolling.set(true);
 
     return new Promise<void>((resolve) => {
       let resolved = false;
@@ -686,12 +655,10 @@ export class PageRoll {
   private reset(): void {
     this.cancelPageAnim?.();
     this.cancelPageAnim = undefined;
-    this.releasePageRoll?.();
-    this.releasePageRoll = undefined;
+    this.rolling.set(false);
     if (this.pageEl) {
       this.pageEl.style.clipPath = '';
       this.pageEl.style.willChange = '';
-      this.pageEl.style.contain = '';
       this.pageEl.style.pointerEvents = '';
     }
     if (this.rollEl) {

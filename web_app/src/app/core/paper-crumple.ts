@@ -1,26 +1,45 @@
 /**
  * Stop-motion crumpled-paper animation frames (inspired by classic stop-motion paper unfold).
- * Generates a precomputed 6-frame discrete unfold sequence from an irregular triangulated 3D
- * crease mesh, using theme CSS tokens (`--paper`, `--paper-2`, `--paper-grain`, `--crumple-hi`,
- * `--crumple-lo`) so paper grain and lighting adapt automatically to light and dark themes.
+ * Precomputes a 6-frame discrete unfold geometry and bakes all 6 poses once per theme palette
+ * onto cached offscreen canvases so runtime playback is a single Canvas drawImage per step.
  */
 
 export interface CrumpleFrame {
   clipPath: string;
   transform: string;
   wadOpacity: string;
-  flaps: string[];
-  meshMarkup: string;
 }
 
 const COLS = 6;
 const ROWS = 5;
 const STEPS = 6;
+const SPRITE_W = 320;
+const SPRITE_H = 260;
 
-interface Vec3 {
+interface Vec2 {
   x: number;
   y: number;
+}
+
+interface Vec3 extends Vec2 {
   z: number;
+}
+
+interface FacetGeom {
+  a: Vec2;
+  b: Vec2;
+  c: Vec2;
+  kind: 'hi' | 'lo';
+  op: number;
+}
+
+interface StepGeom extends CrumpleFrame {
+  crumple: number;
+  wadOpNum: number;
+  boundary: Vec2[];
+  facets: FacetGeom[];
+  ridges: [Vec2, Vec2][];
+  flaps: Vec2[][];
 }
 
 // 7 intersecting fold planes across [0..1]^2: [px, py, angleRad, amp, sharpness]
@@ -83,7 +102,7 @@ function f1(n: number): string {
   return n.toFixed(1);
 }
 
-function buildStepFrame(stepIdx: number): CrumpleFrame {
+function buildStepGeom(stepIdx: number): StepGeom {
   const [open, sx, sy, rot, wadOpacity] = POSES[stepIdx];
   const crumple = 1 - open;
 
@@ -121,7 +140,7 @@ function buildStepFrame(stepIdx: number): CrumpleFrame {
   }
 
   // Clockwise boundary loop of the sheet (22 points)
-  const boundary: Vec3[] = [];
+  const boundary: Vec2[] = [];
   for (let c = 0; c <= COLS; c++) boundary.push(grid[0][c]);
   for (let r = 1; r <= ROWS; r++) boundary.push(grid[r][COLS]);
   for (let c = COLS - 1; c >= 0; c--) boundary.push(grid[ROWS][c]);
@@ -133,8 +152,8 @@ function buildStepFrame(stepIdx: number): CrumpleFrame {
   const lx = -0.52;
   const ly = -0.62;
   const lz = 0.59;
-  const facets: string[] = [];
-  const ridges: string[] = [];
+  const facets: FacetGeom[] = [];
+  const ridges: [Vec2, Vec2][] = [];
 
   for (let r = 0; r < ROWS; r++) {
     for (let c = 0; c < COLS; c++) {
@@ -156,49 +175,36 @@ function buildStepFrame(stepIdx: number): CrumpleFrame {
       for (const [a, b, d] of tris) {
         const n = triNormal(a, b, d);
         const lit = n.x * lx + n.y * ly + n.z * lz - lz;
-        const pts = `${f1(a.x)},${f1(a.y)} ${f1(b.x)},${f1(b.y)} ${f1(d.x)},${f1(d.y)}`;
         if (lit > 0.015) {
-          const op = Math.min(0.6, lit * (0.85 + crumple * 1.4));
-          facets.push(
-            `<polygon points="${pts}" fill="var(--crumple-hi)" fill-opacity="${op.toFixed(2)}"/>`,
-          );
+          facets.push({ a, b, c: d, kind: 'hi', op: Math.min(0.6, lit * (0.85 + crumple * 1.4)) });
         } else if (lit < -0.015) {
-          const op = Math.min(0.58, -lit * (0.85 + crumple * 1.25));
-          facets.push(
-            `<polygon points="${pts}" fill="var(--crumple-lo)" fill-opacity="${op.toFixed(2)}"/>`,
-          );
+          facets.push({
+            a,
+            b,
+            c: d,
+            kind: 'lo',
+            op: Math.min(0.58, -lit * (0.85 + crumple * 1.25)),
+          });
         }
         // Highlight steep fold ridges
         if (Math.abs(lit) > 0.14 && crumple > 0.06) {
-          ridges.push(`M${f1(a.x)},${f1(a.y)} L${f1(d.x)},${f1(d.y)}`);
+          ridges.push([a, d]);
         }
       }
     }
   }
 
-  const ridgeOp = Math.min(0.45, crumple * 0.55);
-  const rimPts = boundary.map((p) => `${f1(p.x)},${f1(p.y)}`).join(' ');
-  const meshMarkup =
-    facets.join('') +
-    (ridges.length && ridgeOp > 0.03
-      ? `<path d="${ridges.join(' ')}" fill="none" stroke="var(--crumple-lo)" stroke-width="0.45" stroke-opacity="${ridgeOp.toFixed(2)}"/>` +
-        `<path d="${ridges.join(' ')}" fill="none" stroke="var(--crumple-hi)" stroke-width="0.3" stroke-opacity="${(ridgeOp * 0.35).toFixed(2)}"/>`
-      : '') +
-    `<polygon points="${rimPts}" fill="none" stroke="var(--rule)" stroke-width="${(0.55 + crumple * 0.7).toFixed(2)}" stroke-opacity="${(0.35 + crumple * 0.45).toFixed(2)}"/>`;
-
   // Physical folded-over opaque paper flaps anchored cleanly to sections of the outer boundary
-  const flaps: string[] = [];
-  const makeFlap = (startIdx: number, endIdx: number, tipU: number, tipV: number): string => {
-    const pts: string[] = [];
+  const flaps: Vec2[][] = [];
+  const makeFlap = (startIdx: number, endIdx: number, tipU: number, tipV: number): Vec2[] => {
+    const pts: Vec2[] = [];
     for (let i = startIdx; i <= endIdx; i++) {
-      const p = boundary[i % boundary.length];
-      pts.push(`${f1(p.x)}% ${f1(p.y)}%`);
+      pts.push(boundary[i % boundary.length]);
     }
     const r = Math.min(ROWS, Math.max(0, Math.round(tipV * ROWS)));
     const c = Math.min(COLS, Math.max(0, Math.round(tipU * COLS)));
-    const tip = grid[r][c];
-    pts.push(`${f1(tip.x)}% ${f1(tip.y)}%`);
-    return `polygon(${pts.join(',')})`;
+    pts.push(grid[r][c]);
+    return pts;
   };
 
   if (stepIdx <= 1) {
@@ -216,35 +222,136 @@ function buildStepFrame(stepIdx: number): CrumpleFrame {
     clipPath,
     transform: `scale(${sx.toFixed(3)}, ${sy.toFixed(3)}) rotate(${rot}deg)`,
     wadOpacity: wadOpacity.toFixed(2),
+    crumple,
+    wadOpNum: wadOpacity,
+    boundary,
+    facets,
+    ridges,
     flaps,
-    meshMarkup,
   };
 }
 
-let cachedFrames: CrumpleFrame[] | null = null;
-let cachedMeshGroups: SVGGElement[] | null = null;
+let cachedGeoms: StepGeom[] | null = null;
+const spriteCache = new Map<string, HTMLCanvasElement[]>();
+
+function getStepGeoms(): StepGeom[] {
+  if (!cachedGeoms) {
+    cachedGeoms = Array.from({ length: STEPS }, (_, i) => buildStepGeom(i));
+  }
+  return cachedGeoms;
+}
 
 /** Returns the cached 6 stop-motion poses (0 = tight crumpled wad, 5 = nearly flat). */
 export function getCrumpleFrames(): readonly CrumpleFrame[] {
-  if (!cachedFrames) {
-    cachedFrames = Array.from({ length: STEPS }, (_, i) => buildStepFrame(i));
-  }
-  return cachedFrames;
+  return getStepGeoms();
 }
 
-function getCachedMeshGroups(ns: string): SVGGElement[] {
-  if (cachedMeshGroups) return cachedMeshGroups;
-  const frames = getCrumpleFrames();
-  const parser = document.createElementNS(ns, 'svg');
-  const groups = frames.map((frame) => {
-    parser.innerHTML = frame.meshMarkup;
-    const g = document.createElementNS(ns, 'g') as SVGGElement;
-    g.setAttribute('display', 'none');
-    while (parser.firstChild) g.appendChild(parser.firstChild);
-    return g;
+function tracePoly(ctx: CanvasRenderingContext2D, pts: readonly Vec2[]): void {
+  if (!pts.length) return;
+  ctx.beginPath();
+  ctx.moveTo((pts[0].x * SPRITE_W) / 100, (pts[0].y * SPRITE_H) / 100);
+  for (let i = 1; i < pts.length; i++) {
+    ctx.lineTo((pts[i].x * SPRITE_W) / 100, (pts[i].y * SPRITE_H) / 100);
+  }
+  ctx.closePath();
+}
+
+function bakeSpriteSet(host: HTMLElement): HTMLCanvasElement[] {
+  const cs = getComputedStyle(host);
+  const paper = cs.getPropertyValue('--paper').trim() || '#20222a';
+  const paper2 = cs.getPropertyValue('--paper-2').trim() || '#2a2d37';
+  const hi = cs.getPropertyValue('--crumple-hi').trim() || 'rgba(255,255,255,0.22)';
+  const lo = cs.getPropertyValue('--crumple-lo').trim() || 'rgba(0,0,0,0.45)';
+  const rule = cs.getPropertyValue('--rule').trim() || 'rgba(255,255,255,0.28)';
+  const key = `${paper}|${paper2}|${hi}|${lo}|${rule}`;
+  const hit = spriteCache.get(key);
+  if (hit) return hit;
+
+  const geoms = getStepGeoms();
+  const sprites = geoms.map((g, stepIdx) => {
+    const c = document.createElement('canvas');
+    c.width = SPRITE_W;
+    c.height = SPRITE_H;
+    const ctx = c.getContext('2d');
+    if (!ctx) return c;
+
+    ctx.save();
+    tracePoly(ctx, g.boundary);
+    ctx.clip();
+
+    if (g.wadOpNum > 0) {
+      ctx.globalAlpha = g.wadOpNum;
+      ctx.fillStyle = paper;
+      ctx.fillRect(0, 0, SPRITE_W, SPRITE_H);
+      // Subtle paper fiber speckles without DOM masks
+      ctx.fillStyle = hi;
+      for (let i = 0; i < 60; i++) {
+        ctx.globalAlpha = g.wadOpNum * (0.04 + hash01(i * 7 + stepIdx) * 0.05);
+        ctx.fillRect(
+          hash01(i * 19 + 3) * SPRITE_W,
+          hash01(i * 31 + 11) * SPRITE_H,
+          2,
+          2,
+        );
+      }
+    }
+
+    for (const f of g.facets) {
+      ctx.globalAlpha = f.op;
+      ctx.fillStyle = f.kind === 'hi' ? hi : lo;
+      ctx.beginPath();
+      ctx.moveTo((f.a.x * SPRITE_W) / 100, (f.a.y * SPRITE_H) / 100);
+      ctx.lineTo((f.b.x * SPRITE_W) / 100, (f.b.y * SPRITE_H) / 100);
+      ctx.lineTo((f.c.x * SPRITE_W) / 100, (f.c.y * SPRITE_H) / 100);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    const ridgeOp = Math.min(0.45, g.crumple * 0.55);
+    if (g.ridges.length && ridgeOp > 0.03) {
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      for (const [a, b] of g.ridges) {
+        ctx.moveTo((a.x * SPRITE_W) / 100, (a.y * SPRITE_H) / 100);
+        ctx.lineTo((b.x * SPRITE_W) / 100, (b.y * SPRITE_H) / 100);
+      }
+      ctx.globalAlpha = ridgeOp;
+      ctx.strokeStyle = lo;
+      ctx.lineWidth = 1.3;
+      ctx.stroke();
+      ctx.globalAlpha = ridgeOp * 0.35;
+      ctx.strokeStyle = hi;
+      ctx.lineWidth = 0.85;
+      ctx.stroke();
+    }
+
+    // Physical folded-over flaps baked with soft shadow into the sprite
+    for (const flap of g.flaps) {
+      ctx.save();
+      ctx.globalAlpha = 1;
+      tracePoly(ctx, flap);
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.34)';
+      ctx.shadowBlur = 6;
+      ctx.shadowOffsetY = 3;
+      ctx.fillStyle = paper2;
+      ctx.fill();
+      ctx.restore();
+    }
+
+    ctx.restore();
+
+    // Outer sheet rim highlight/stroke
+    tracePoly(ctx, g.boundary);
+    ctx.globalAlpha = 0.35 + g.crumple * 0.45;
+    ctx.strokeStyle = rule;
+    ctx.lineWidth = 1.5 + g.crumple * 1.8;
+    ctx.stroke();
+
+    return c;
   });
-  cachedMeshGroups = groups;
-  return groups;
+
+  spriteCache.set(key, sprites);
+  return sprites;
 }
 
 export interface CrumpleOverlay {
@@ -252,57 +359,33 @@ export interface CrumpleOverlay {
   applyStep: (stepIdx: number) => void;
 }
 
-/** Mounts a lightweight theme-textured crumpled paper overlay inside `host`. */
+/** Mounts a single pre-baked canvas crumpled paper overlay inside `host`. */
 export function createCrumpleOverlay(host: HTMLElement): CrumpleOverlay {
-  const frames = getCrumpleFrames();
-  const root = document.createElement('div');
-  root.className = 'paper-crumple-fx';
-  root.setAttribute('aria-hidden', 'true');
-
-  const wad = document.createElement('div');
-  wad.className = 'paper-crumple-wad';
-  root.appendChild(wad);
-
-  const flaps = [0, 1, 2].map(() => {
-    const f = document.createElement('div');
-    f.className = 'paper-crumple-flap';
-    root.appendChild(f);
-    return f;
-  });
-
-  const ns = 'http://www.w3.org/2000/svg';
-  const mesh = document.createElementNS(ns, 'svg');
-  mesh.setAttribute('class', 'paper-crumple-mesh');
-  mesh.setAttribute('viewBox', '0 0 100 100');
-  mesh.setAttribute('preserveAspectRatio', 'none');
-  const meshGroups = getCachedMeshGroups(ns).map((g) => g.cloneNode(true) as SVGGElement);
-  for (const g of meshGroups) mesh.appendChild(g);
-  root.appendChild(mesh);
-
-  host.appendChild(root);
+  const frames = getStepGeoms();
+  const sprites = bakeSpriteSet(host);
+  const canvas = document.createElement('canvas');
+  canvas.className = 'paper-crumple-fx';
+  canvas.width = SPRITE_W;
+  canvas.height = SPRITE_H;
+  canvas.setAttribute('aria-hidden', 'true');
+  const ctx = canvas.getContext('2d');
+  host.appendChild(canvas);
 
   let lastStep = -1;
   return {
-    root,
+    root: canvas,
     applyStep(stepIdx: number) {
       const clamped = Math.max(0, Math.min(frames.length - 1, stepIdx));
       if (clamped === lastStep) return;
-      if (lastStep >= 0) meshGroups[lastStep].setAttribute('display', 'none');
-      meshGroups[clamped].removeAttribute('display');
       lastStep = clamped;
       const frame = frames[clamped];
       host.style.clipPath = frame.clipPath;
       host.style.transform = frame.transform;
-      wad.style.opacity = frame.wadOpacity;
-      for (let i = 0; i < flaps.length; i++) {
-        const f = flaps[i];
-        const poly = frame.flaps[i];
-        if (poly) {
-          f.style.display = '';
-          f.style.clipPath = poly;
-        } else {
-          f.style.display = 'none';
-        }
+      canvas.dataset['step'] = String(clamped);
+      canvas.dataset['wadOp'] = frame.wadOpacity;
+      if (ctx) {
+        ctx.clearRect(0, 0, SPRITE_W, SPRITE_H);
+        ctx.drawImage(sprites[clamped], 0, 0, SPRITE_W, SPRITE_H);
       }
     },
   };

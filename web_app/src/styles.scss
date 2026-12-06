@@ -3493,26 +3493,6 @@ svg.hm.hm-free {
   height: 100%;
   pointer-events: none;
   z-index: 6;
-  overflow: hidden;
-  contain: strict;
-}
-.paper-crumple-wad,
-.paper-crumple-flap,
-.paper-crumple-mesh {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-}
-.paper-crumple-wad {
-  background-color: var(--paper);
-  background-image: var(--paper-grain, none), var(--roll-grain, none);
-  background-size: 128px 128px;
-}
-.paper-crumple-flap {
-  background-color: var(--paper-2);
-  background-image: var(--paper-grain, none), var(--roll-grain, none);
-  background-size: 128px 128px;
 }
 @media (min-width: 37rem) {
   .page-roll {
@@ -3530,16 +3510,6 @@ svg.hm.hm-free {
 }
 :root[data-theme='dark'] .paper-roll.side-right::after {
   background: linear-gradient(to left, rgba(0, 0, 0, 0.45), transparent);
-}
-:root.rolling .card,
-:root.rolling .sheet,
-:root.rolling .snow-btn {
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-}
-:root.rolling svg.hm,
-:root.rolling .mascot-fab {
-  animation-play-state: paused;
 }
 .paper-roll-core {
   position: relative;

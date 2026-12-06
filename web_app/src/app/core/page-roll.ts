@@ -301,7 +301,7 @@ function animateRoll(spec: RollSpec): () => void {
       }
 
       apply = (p: number) => {
-        const cur = centerX ? rect : el.getBoundingClientRect();
+        const cur = el.getBoundingClientRect();
         const ch = cur.height || h;
         syncTopBox(cur);
         const topEdge = Math.max(cur.top, 0);
@@ -313,11 +313,15 @@ function animateRoll(spec: RollSpec): () => void {
         const clipBot = Math.max(0, ch - (y - cur.top));
         const scaleY = dir === 'out' ? 0.65 + 0.45 * e : 1.1 - 0.55 * e;
         const rollTop =
-          dir === 'out' ? Math.max(yEnd, y - 10 * e) : Math.max(yStart, y - 10 * (1 - e));
+          dir === 'out'
+            ? Math.max(yEnd, y - 10 * e)
+            : Math.max(yStart, y - 8 * (1 - 0.35 * e));
         el.style.clipPath =
           p >= 1 && dir === 'out'
             ? clipTop(overshoot, ch + overshoot + 8)
-            : clipTop(overshoot, clipBot);
+            : p === 0 && dir === 'in' && overshoot <= 0
+              ? 'inset(0px 0px 100% 0px)'
+              : clipTop(overshoot, clipBot);
         topRoll.style.transform = `translate3d(${xTx}, ${rollTop.toFixed(1)}px, 0) scaleY(${scaleY.toFixed(2)})`;
         topRoll.style.opacity =
           dir === 'out'
@@ -359,7 +363,9 @@ function animateRoll(spec: RollSpec): () => void {
             ? clipLeft(overshoot, el.offsetWidth + overshoot || 9999)
             : side === 'bottom'
               ? clipBottomSide(overshoot, el.offsetHeight + overshoot || 9999)
-              : clipTop(overshoot, el.offsetHeight + overshoot || 9999);
+              : overshoot > 0
+                ? clipTop(overshoot, el.offsetHeight + overshoot || 9999)
+                : 'inset(0px 0px 100% 0px)';
     }
     const r = el.getBoundingClientRect();
     if (r.width > 0 && r.height > 0) {

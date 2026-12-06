@@ -224,9 +224,9 @@ const GREEN_DEEP = new THREE.Color(0x166b45);
 const GREEN_UNDER = new THREE.Color(0x0f4f37);
 
 /** Columns around tier i: several per lobe so the tips are round */
-const columns = (i: number) => lobeCount(i) * 7;
-/** Snow needs more columns: its wavy edge must stay round */
-const snowColumns = (i: number) => lobeCount(i) * 9;
+const columns = (i: number) => lobeCount(i) * 6;
+/** Snow needs slightly more columns: its wavy edge must stay round */
+const snowColumns = (i: number) => lobeCount(i) * 7;
 
 function buildTier(i: number): THREE.BufferGeometry {
   const [bottom, h] = TIERS[i];
@@ -239,7 +239,7 @@ function buildTier(i: number): THREE.BufferGeometry {
   const fVis = above ? Math.max(0.2, fractionAt(i, above[0] + 0.1)) : 0.12;
   const fs: number[] = [];
   for (let k = 1; k <= 2; k++) fs.push((fVis * k) / 2);
-  for (let k = 1; k <= 8; k++) fs.push(fVis + (1 - fVis) * (1 - Math.pow(1 - k / 8, 1.3)));
+  for (let k = 1; k <= 6; k++) fs.push(fVis + (1 - fVis) * (1 - Math.pow(1 - k / 6, 1.3)));
   for (const f of fs) {
     const ring: THREE.Vector3[] = [];
     const cs: THREE.Color[] = [];
@@ -289,7 +289,7 @@ function buildSnow(i: number): THREE.BufferGeometry {
   const fVisible = above ? fractionAt(i, above[0] - droop(1, 0)) : 0;
   const thick = 0.06 + r * 0.03;
   // Rows across the blanket: denser at the rounded edge
-  const ts = [0, 0.25, 0.45, 0.6, 0.72, 0.82, 0.89, 0.94, 0.975, 1];
+  const ts = [0, 0.28, 0.52, 0.72, 0.85, 0.93, 0.975, 1];
   const rings: THREE.Vector3[][] = [];
   const p = new THREE.Vector3();
   const nrm = new THREE.Vector3();

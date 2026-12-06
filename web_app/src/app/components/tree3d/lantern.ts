@@ -141,6 +141,7 @@ export function lanternFactory(kit: LanternKit): Lanterns {
         lantern = {
           group,
           shine(k) {
+            glow.visible = k > 0.01;
             glow.material.opacity = 0.9 * k;
             glow.scale.setScalar(size * (k > 0 ? 0.3 + 0.7 * k : 1));
           },

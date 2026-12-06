@@ -84,15 +84,15 @@ export function terrainHeight(x: number, z: number): number {
 
 /** Terrain mesh: polar grid, denser near the courtyard */
 export function terrainGeometry(): THREE.BufferGeometry {
-  // Dense enough for smooth drifts (toon steps show every facet)
-  const rings = 72;
-  const segs = 192;
+  // Dense enough for smooth drifts while keeping vertex/outline cost mobile-friendly
+  const rings = 56;
+  const segs = 144;
   const positions = new Float32Array((rings + 1) * segs * 3);
   const index = new Uint16Array(rings * segs * 6);
   let p = 0;
   for (let i = 0; i <= rings; i++) {
     const t = i / rings;
-    const r = PLAZA - 0.05 + (70 - PLAZA) * Math.pow(t, 1.6);
+    const r = PLAZA - 0.05 + (70 - PLAZA) * Math.pow(t, 1.7);
     for (let j = 0; j < segs; j++) {
       const a = (j / segs) * Math.PI * 2;
       const x = Math.cos(a) * r;

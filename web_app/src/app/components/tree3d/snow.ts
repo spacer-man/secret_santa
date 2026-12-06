@@ -59,7 +59,7 @@ export function snowMaterial(color: number, rim = 0.2): THREE.MeshToonMaterial {
          // Sparkle like real snow: skip far surfaces where crystals are smaller than a pixel
          vec3 toEye = cameraPosition - vSnowPos;
          float eyeDist2 = dot(toEye, toEye);
-         if (eyeDist2 < 900.0) {
+         if (eyeDist2 < 484.0) {
            float eyeDist = sqrt(eyeDist2);
            vec3 sp = vSnowPos * ${SPARKLE_DENSITY.toFixed(1)};
            vec3 cell = floor(sp);
@@ -67,7 +67,7 @@ export function snowMaterial(color: number, rim = 0.2): THREE.MeshToonMaterial {
            float aligned = dot(facet, toEye / max(eyeDist, 1e-4));
            float glint = smoothstep(${SPARKLE_NARROW.toFixed(3)}, 1.0, aligned);
            float grain = smoothstep(0.42, 0.12, length(fract(sp) - 0.5)) * (0.45 + 0.55 * snowHash(cell + 5.1));
-           float near = 1.0 - smoothstep(14.0, 30.0, eyeDist);
+           float near = 1.0 - smoothstep(12.0, 22.0, eyeDist);
            outgoingLight += vec3(0.92, 0.96, 1.0) * glint * grain * near * ${SPARKLE_STRENGTH.toFixed(2)};
          }
          #include <opaque_fragment>`,

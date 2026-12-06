@@ -671,6 +671,8 @@ export class TreeWorld {
  }`,
       }),
     );
+    sky.matrixAutoUpdate = false;
+    sky.updateMatrix();
     this.scene.add(sky);
 
     this.buildStars();
@@ -903,6 +905,8 @@ export class TreeWorld {
     });
     const stars = new THREE.Points(geo, this.starMat);
     stars.frustumCulled = false;
+    stars.matrixAutoUpdate = false;
+    stars.updateMatrix();
     this.scene.add(stars);
     this.staticAnimated.push({ update: (t) => (this.starMat.uniforms['time'].value = t) });
   }
@@ -1184,7 +1188,7 @@ export class TreeWorld {
 
     // Festive garland on the fence (shown from level 5)
     const bulbs = new THREE.InstancedMesh(
-      new THREE.SphereGeometry(0.06, 8, 6),
+      new THREE.SphereGeometry(0.06, 5, 4),
       new THREE.MeshBasicMaterial({ color: 0xffffff }),
       bulbPositions.length,
     );
@@ -1194,6 +1198,8 @@ export class TreeWorld {
       bulbs.setMatrixAt(i, m.makeTranslation(p.x, p.y, p.z));
       bulbs.setColorAt(i, emit(colors[i % colors.length], this.bloom));
     });
+    bulbs.matrixAutoUpdate = false;
+    bulbs.updateMatrix();
     bulbs.visible = false;
     this.fenceBulbs = bulbs;
     this.scene.add(bulbs);
@@ -1253,7 +1259,11 @@ export class TreeWorld {
       this.glowTex,
       new THREE.Vector3(0, 2.6, 3.4),
       this.bloom,
+      this.camera.fov,
+      this.snowMatUniforms['time'],
+      this.snowMatUniforms['scale'],
     );
+    this.halos.push(this.fringe.haloCloud);
     // The garland changes and blinks: never merged
     this.fringe.group.userData['noBake'] = true;
     cabin.group.add(this.fringe.group);
@@ -1292,7 +1302,10 @@ export class TreeWorld {
       new THREE.Vector3(Math.cos(a + 0.03) * 7.45, 0, Math.sin(a + 0.03) * 7.45),
     ];
     path.forEach((p) => (p.y = terrainHeight(p.x, p.z)));
-    this.scene.add(buildFootprints(path));
+    const footprints = buildFootprints(path);
+    footprints.matrixAutoUpdate = false;
+    footprints.updateMatrix();
+    this.scene.add(footprints);
   }
 
   private buildForest(): void {
@@ -1330,8 +1343,13 @@ export class TreeWorld {
     meshes.forEach(({ geometry, material }, k) => {
       const inst = new THREE.InstancedMesh(geometry, material, placed[k].length);
       placed[k].forEach((m, j) => inst.setMatrixAt(j, m));
+      inst.matrixAutoUpdate = false;
+      inst.updateMatrix();
       // Thinner lines for the background forest
-      this.scene.add(inst, instancedOutline(inst, 0.0024));
+      const hull = instancedOutline(inst, 0.0024);
+      hull.matrixAutoUpdate = false;
+      hull.updateMatrix();
+      this.scene.add(inst, hull);
     });
 
     // Snow piles, rocks and the bench around the courtyard
@@ -1552,6 +1570,8 @@ export class TreeWorld {
     geo.computeVertexNormals();
     const mountains = new THREE.Mesh(geo, this.toon(0xffffff, { vertexColors: true, fog: false }));
     mountains.frustumCulled = false;
+    mountains.matrixAutoUpdate = false;
+    mountains.updateMatrix();
     this.mountains = { geo, night: new Float32Array(col), day: new Float32Array(day) };
     this.mountainDay = -1;
     this.scene.add(mountains);
@@ -1564,6 +1584,10 @@ export class TreeWorld {
       toon: (c, e) => this.toon(c, e),
       hull: (m, t, smooth) => this.hull(m, t, smooth),
       snow: () => this.snowMat(),
+    });
+    this.treeGroup.traverse((o) => {
+      o.matrixAutoUpdate = false;
+      o.updateMatrix();
     });
     this.scene.add(this.treeGroup);
     this.buildGlitter();
@@ -1606,6 +1630,8 @@ export class TreeWorld {
       }
     }
     this.glitter = buildGlitter(spots, this.pixelRatio);
+    this.glitter.points.matrixAutoUpdate = false;
+    this.glitter.points.updateMatrix();
     this.scene.add(this.glitter.points);
     this.staticAnimated.push(this.glitter);
   }
@@ -1821,6 +1847,7 @@ export class TreeWorld {
             if (flake.z > 0.5) vAlpha *= 0.55 + 0.45 * smoothstep(5.0, 16.0, gl_PointSize);
             // The weather changes: the last flakes of the count fade in / out
             vAlpha *= clamp((shown - order) / ${TreeWorld.FLAKE_FADE.toFixed(1)}, 0.0, 1.0);
+            if (vAlpha < 0.01) gl_PointSize = 0.0;
           }`,
         fragmentShader: `
           uniform sampler2D map;
@@ -1841,6 +1868,8 @@ export class TreeWorld {
       }),
     );
     this.snow.frustumCulled = false;
+    this.snow.matrixAutoUpdate = false;
+    this.snow.updateMatrix();
     geo.setDrawRange(0, TreeWorld.SNOWFALL[1].count);
     this.scene.add(this.snow);
   }
@@ -2108,9 +2137,11 @@ export class TreeWorld {
     }
     const curve = new THREE.CatmullRomCurve3(points);
     const wire = new THREE.Mesh(
-      new THREE.TubeGeometry(curve, 200, 0.01, 4),
+      new THREE.TubeGeometry(curve, 160, 0.01, 4),
       new THREE.MeshBasicMaterial({ color: 0x0f3b26 }),
     );
+    wire.matrixAutoUpdate = false;
+    wire.updateMatrix();
     this.dynamic.add(wire);
 
     const count = 64;
@@ -2119,7 +2150,7 @@ export class TreeWorld {
     // One instanced mesh for the bulbs and (without the bloom) one point cloud for their
     // halos: it was a mesh and a sprite per bulb, up to 128 draw calls
     const bulbs = new THREE.InstancedMesh(
-      new THREE.SphereGeometry(0.045, 8, 6),
+      new THREE.SphereGeometry(0.045, 5, 4),
       new THREE.MeshBasicMaterial({ color: 0xffffff }),
       count,
     );
@@ -2142,10 +2173,14 @@ export class TreeWorld {
         halos.phase.push(k * 0.7);
       }
     }
+    bulbs.matrixAutoUpdate = false;
+    bulbs.updateMatrix();
     this.dynamic.add(bulbs);
     // With the bloom the bulbs glow by themselves; keep the halo cloud hidden until bloom is turned off
     if (halos.pos.length) {
       const cloud = this.haloCloud(halos, 0.45);
+      cloud.matrixAutoUpdate = false;
+      cloud.updateMatrix();
       if (this.composer) cloud.layers.set(HIDDEN_LAYER);
       this.halos.push(cloud);
       this.dynamic.add(cloud);
@@ -2301,9 +2336,11 @@ export class TreeWorld {
     // Track: two rails and sleepers
     const metal = this.toon(0x4a4f6a);
     for (const r of [R - 0.17, R + 0.17]) {
-      const rail = new THREE.Mesh(new THREE.TorusGeometry(r, 0.03, 4, 96), metal);
+      const rail = new THREE.Mesh(new THREE.TorusGeometry(r, 0.03, 4, 80), metal);
       rail.rotation.x = Math.PI / 2;
       rail.position.y = 0.07;
+      rail.matrixAutoUpdate = false;
+      rail.updateMatrix();
       this.dynamic.add(rail);
     }
     const sleepers = new THREE.InstancedMesh(
@@ -2321,6 +2358,8 @@ export class TreeWorld {
       );
       sleepers.setMatrixAt(k, m);
     }
+    sleepers.matrixAutoUpdate = false;
+    sleepers.updateMatrix();
     this.dynamic.add(sleepers);
 
     const kinds: ModelName[] = [
@@ -2942,7 +2981,10 @@ export class TreeWorld {
         m.emissiveIntensity = lampsOn ? this.bloom * 0.85 : 1;
       } else m.color.copy(lampsOn ? emit(0xffd27a, this.bloom * 0.85) : new THREE.Color(0x1c1a33));
     });
-    this.cabinLights.forEach((l) => (l.material.opacity = lampsOn ? 0.7 : 0));
+    this.cabinLights.forEach((l) => {
+      l.visible = lampsOn;
+      l.material.opacity = lampsOn ? 0.7 : 0;
+    });
     this.windowLights.forEach((l) => (l.intensity = lampsOn ? WINDOW_LIGHT : 0));
   }
 
@@ -2962,8 +3004,8 @@ export class TreeWorld {
       { start: 5.6, length: 1.7, radius: 55, base: 11.8, height: 18.4, tilt: -0.015, speed: 0.9 },
       { start: 3.6, length: 1.1, radius: 49, base: 11, height: 16.1, tilt: 0.015, speed: -1.3 },
     ];
-    const SEG = 80;
-    const ROWS = 3;
+    const SEG = 56;
+    const ROWS = 2;
 
     ribbons.forEach((rb, i) => {
       const geo = new THREE.PlaneGeometry(1, 1, SEG, ROWS);
@@ -3045,10 +3087,11 @@ export class TreeWorld {
             x += v * 0.25 * (noise(x * 0.7 + seed) - 0.5);
             float wide = noise(x * 0.55 + time * 0.02);
             float mid = noise(x * 1.9 - time * 0.035 + 11.0);
-            float fine = noise(x * 6.5 + time * 0.06 + 23.0);
-            float streak = noise(x * 17.0 - time * 0.05 + 5.0);
             // Curtains: where the wide and middle waves meet; gaps between them
             float curtain = smoothstep(0.28, 0.72, wide * 0.6 + mid * 0.4);
+            if (curtain * vFade < 0.01) discard;
+            float fine = noise(x * 6.5 + time * 0.06 + 23.0);
+            float streak = noise(x * 17.0 - time * 0.05 + 5.0);
             float ray = curtain * (0.3 + 0.45 * fine + 0.25 * streak * streak);
             // A few narrow bright pillars standing out
             ray += smoothstep(0.78, 0.98, fine) * smoothstep(0.3, 0.6, wide) * 0.5;
@@ -3595,16 +3638,16 @@ function realLightsWanted(): boolean {
   return (navigator.hardwareConcurrency ?? 4) >= 6 && memory >= 4;
 }
 
-/** Lower than this the outlines and the snow look pixelated on a phone (see watchPerf) */
-const MIN_PIXEL_RATIO = 1.25;
+/** Emergency floor when a weak phone struggles (starting resolution stays 1.5-1.75x) */
+const MIN_PIXEL_RATIO = 1.0;
 
 /**
  * Starting resolution. Phones have 2-3x screens; the toon scene with its outlines
- * looks sharp at 1.75x and costs much less than at 3x. Weak devices (the simple
- * light) start at 1.5x; the frame-rate watcher goes down a little if needed.
+ * looks sharp at 1.5x (1.75x on desktop with bloom) and saves mobile fill-rate vs 1.75-3x.
  */
 function initialPixelRatio(strong: boolean): number {
-  return Math.min(devicePixelRatio || 1, strong ? 1.75 : 1.5);
+  const mobile = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+  return Math.min(devicePixelRatio || 1, strong && !mobile ? 1.75 : 1.5);
 }
 
 /** Lets the browser draw a frame (the loading screen moves on) */

@@ -371,6 +371,7 @@ export class TreeWorld {
   private readonly bloom: number;
   private composer?: EffectComposer;
   private bloomPass?: UnrealBloomPass;
+  private outputPass?: OutputPass;
   private renderTarget?: THREE.WebGLRenderTarget;
   private readonly halos: THREE.Object3D[] = [];
   /** Light of the lantern figure from the shop (always in the scene: adding lights recompiles shaders) */
@@ -428,32 +429,12 @@ export class TreeWorld {
       light: () => (this.realLights ? this.lampLight() : null),
       bloom: this.bloom,
     });
+    const mobile = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+    this.startSamples = this.realLights ? (mobile ? 2 : 4) : 0;
     this.pixelRatio = this.startRatio = initialPixelRatio(this.realLights);
     this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    if (this.realLights) {
-      // Bloom: the frame is drawn into a buffer that keeps colours brighter than
-      // white, everything above the threshold is blurred and added on top.
-      // Mobile TBDR GPUs pay heavily for 4x MSAA on HalfFloat buffers: use 2x on touch devices.
-      const mobile = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
-      const target = new THREE.WebGLRenderTarget(1, 1, {
-        type: THREE.HalfFloatType,
-        samples: mobile ? 2 : 4,
-      });
-      this.renderTarget = target;
-      this.composer = new EffectComposer(this.renderer, target);
-      this.composer.addPass(new RenderPass(this.scene, this.camera));
-      this.bloomPass = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.6, 0.45, 1.0);
-      // The glow can be blurred at a lower resolution than the frame (see watchPerf)
-      const bloomSize = this.bloomPass.setSize.bind(this.bloomPass);
-      this.bloomPass.setSize = (w: number, h: number) =>
-        bloomSize(
-          Math.max(1, Math.round(w * this.bloomScale)),
-          Math.max(1, Math.round(h * this.bloomScale)),
-        );
-      this.composer.addPass(this.bloomPass);
-      this.composer.addPass(new OutputPass());
-    }
+    if (this.realLights) this.setupComposer(this.startSamples);
 
     this.scene.fog = new THREE.Fog(0x0b0c22, 22, 70);
   }
@@ -3452,6 +3433,9 @@ export class TreeWorld {
     this.running = true;
     this.clock.getDelta();
     this.perfLast = 0;
+    this.perfSince = 0;
+    this.perfGaps.length = 0;
+    this.perfFastStreak = 0;
     this.lastDrawNow = 0;
     const loop = (now: number) => {
       if (!this.running) return;
@@ -3476,17 +3460,61 @@ export class TreeWorld {
   /** Resolution of the bloom relative to the frame */
   private bloomScale = 1;
   private halfRate = false;
+  private readonly startSamples: number;
   private perfLast = 0;
   private perfSince = 0;
   private perfWarmupUntil = 0;
+  private perfUpgradeAfter = 0;
+  private perfLastUpgradeAt = 0;
+  private perfLastDowngradeAt = 0;
+  private perfUpgradeBackoffMs = 6000;
+  private perfFastStreak = 0;
   private readonly perfGaps: number[] = [];
 
+  private setupComposer(samples: number): void {
+    this.disposeComposer();
+    // Bloom: the frame is drawn into a buffer that keeps colours brighter than
+    // white, everything above the threshold is blurred and added on top.
+    // Mobile TBDR GPUs pay heavily for 4x MSAA on HalfFloat buffers: use 2x on touch devices.
+    const target = new THREE.WebGLRenderTarget(1, 1, {
+      type: THREE.HalfFloatType,
+      samples,
+    });
+    this.renderTarget = target;
+    this.composer = new EffectComposer(this.renderer, target);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.6, 0.45, 1.0);
+    // The glow can be blurred at a lower resolution than the frame (see watchPerf)
+    const bloomSize = bloom.setSize.bind(bloom);
+    bloom.setSize = (w: number, h: number) =>
+      bloomSize(
+        Math.max(1, Math.round(w * this.bloomScale)),
+        Math.max(1, Math.round(h * this.bloomScale)),
+      );
+    bloom.strength = this.daylight.bloom;
+    bloom.threshold = 1 + (1 - this.daylight.dark) * 0.35;
+    this.bloomPass = bloom;
+    this.outputPass = new OutputPass();
+    this.composer.addPass(bloom);
+    this.composer.addPass(this.outputPass);
+    for (let i = 0; i < this.halos.length; i++) this.halos[i].layers.set(HIDDEN_LAYER);
+  }
+
+  private disposeComposer(): void {
+    this.bloomPass?.dispose();
+    this.outputPass?.dispose();
+    this.composer?.dispose();
+    this.composer = undefined;
+    this.bloomPass = undefined;
+    this.outputPass = undefined;
+    this.renderTarget = undefined;
+  }
+
   /**
-   * Watches the real frame rate and, when the device can't keep up, gives up what is
-   * least visible first: half-res bloom, dropping composer MSAA, 30 fps, disabling
-   * post-processing bloom in favour of flat halo sprites, and finally scaling down
-   * pixel ratio (not below 1.25x). Uses a time-bounded window (1.5 s, >=10 frames) so
-   * even severely struggling devices adapt in a few seconds instead of waiting 180 frames.
+   * Watches the real frame rate and steps quality along a reversible ladder:
+   * downgrades on slow windows (half-res bloom -> drop MSAA -> 30 fps -> flat halo
+   * sprites -> lower pixel ratio) and restores steps back up once sustained headroom
+   * returns (with hysteresis and exponential backoff against oscillation).
    */
   private watchPerf(now: number): void {
     const gap = now - this.perfLast;
@@ -3501,31 +3529,110 @@ export class TreeWorld {
     const median = this.perfGaps[Math.floor(this.perfGaps.length / 2)];
     this.perfGaps.length = 0;
     this.perfSince = now;
+
     const slow = this.halfRate ? median > 1000 / 24 : median > 1000 / 45;
-    if (!slow) return;
+    if (slow) {
+      this.perfFastStreak = 0;
+      if (this.downgradeQuality()) {
+        if (this.perfLastUpgradeAt && now - this.perfLastUpgradeAt < 10_000) {
+          this.perfUpgradeBackoffMs = Math.min(120_000, this.perfUpgradeBackoffMs * 2);
+        }
+        this.perfLastDowngradeAt = now;
+        this.perfUpgradeAfter = now + this.perfUpgradeBackoffMs;
+      }
+      return;
+    }
+
+    const fast = this.halfRate ? median <= 1000 / 27 : median <= 1000 / 54;
+    if (!fast || !this.canUpgradeQuality()) {
+      if (!fast) this.perfFastStreak = 0;
+      return;
+    }
+    if (now < this.perfUpgradeAfter) return;
+    if (this.perfLastDowngradeAt && now - this.perfLastDowngradeAt > 30_000) {
+      this.perfUpgradeBackoffMs = 6000;
+    }
+    if (++this.perfFastStreak < 2) return;
+    this.perfFastStreak = 0;
+    if (this.upgradeQuality()) {
+      this.perfLastUpgradeAt = now;
+      if (!this.canUpgradeQuality()) this.perfUpgradeBackoffMs = 6000;
+    }
+  }
+
+  private resetSamples(samples: number): void {
+    if (!this.composer) return;
+    this.renderTarget = new THREE.WebGLRenderTarget(1, 1, {
+      type: THREE.HalfFloatType,
+      samples,
+    });
+    this.composer.reset(this.renderTarget);
+    this.resize();
+  }
+
+  private downgradeQuality(): boolean {
     const floor = Math.min(MIN_PIXEL_RATIO, this.startRatio);
     if (this.bloomPass && this.bloomScale === 1) {
       this.bloomScale = 0.5;
       this.resize();
-    } else if (this.composer && this.renderTarget && this.renderTarget.samples > 0) {
-      this.renderTarget = new THREE.WebGLRenderTarget(1, 1, {
-        type: THREE.HalfFloatType,
-        samples: 0,
-      });
-      this.composer.reset(this.renderTarget);
-      this.resize();
-    } else if (!this.halfRate) {
+      return true;
+    }
+    if (this.composer && this.renderTarget && this.renderTarget.samples > 0) {
+      this.resetSamples(0);
+      return true;
+    }
+    if (!this.halfRate) {
       this.halfRate = true;
-    } else if (this.composer) {
-      this.composer.dispose();
-      this.composer = undefined;
-      this.bloomPass = undefined;
-      this.renderTarget = undefined;
+      return true;
+    }
+    if (this.composer) {
+      this.disposeComposer();
       this.bloomScale = 0;
       for (let i = 0; i < this.halos.length; i++) this.halos[i].layers.set(0);
-    } else if (this.pixelRatio > floor) {
-      this.setPixelRatio(Math.max(floor, this.pixelRatio - 0.25));
+      return true;
     }
+    if (this.pixelRatio > floor) {
+      this.setPixelRatio(Math.max(floor, this.pixelRatio - 0.25));
+      return true;
+    }
+    return false;
+  }
+
+  private canUpgradeQuality(): boolean {
+    if (this.pixelRatio < this.startRatio) return true;
+    if (this.realLights && !this.composer) return true;
+    if (this.halfRate) return true;
+    if (this.composer && this.renderTarget && this.renderTarget.samples < this.startSamples) {
+      return true;
+    }
+    return !!(this.bloomPass && this.bloomScale < 1);
+  }
+
+  private upgradeQuality(): boolean {
+    if (this.pixelRatio < this.startRatio) {
+      this.setPixelRatio(Math.min(this.startRatio, this.pixelRatio + 0.25));
+      return true;
+    }
+    if (this.realLights && !this.composer) {
+      this.bloomScale = 0.5;
+      this.setupComposer(0);
+      this.resize();
+      return true;
+    }
+    if (this.halfRate) {
+      this.halfRate = false;
+      return true;
+    }
+    if (this.composer && this.renderTarget && this.renderTarget.samples < this.startSamples) {
+      this.resetSamples(this.startSamples);
+      return true;
+    }
+    if (this.bloomPass && this.bloomScale < 1) {
+      this.bloomScale = 1;
+      this.resize();
+      return true;
+    }
+    return false;
   }
 
   private startRatio = 1;
@@ -3612,7 +3719,7 @@ export class TreeWorld {
     this.disposed = true;
     this.version++;
     this.models.dispose();
-    this.composer?.dispose();
+    this.disposeComposer();
     this.stop();
     this.observer?.disconnect();
     this.cleanup.forEach((f) => f());

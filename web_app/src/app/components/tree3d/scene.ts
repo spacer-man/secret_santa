@@ -547,8 +547,10 @@ export class TreeWorld {
     // Pause when not visible: saves battery
     this.observer = new IntersectionObserver(([e]) => {
       this.visible = e.isIntersecting;
-      if (this.visible) this.start();
-      else this.stop();
+      if (this.visible) {
+        this.resize();
+        this.start();
+      } else this.stop();
     });
     this.observer.observe(this.canvas);
     const onVis = () => (document.hidden ? this.stop() : this.visible && this.start());

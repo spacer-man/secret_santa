@@ -1,5 +1,8 @@
 import { Component, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
+import { NavigationEnd, Router } from '@angular/router';
+import { filter } from 'rxjs';
 import { Api, Delivery, Letter } from '../core/api';
 import { I18n } from '../core/i18n';
 import { Store } from '../core/store';
@@ -106,17 +109,30 @@ export class InboxPage {
   private readonly api = inject(Api);
   private readonly store = inject(Store);
   private readonly tg = inject(Telegram);
+  private readonly router = inject(Router);
 
   protected readonly gifts = this.store.inbox;
   protected readonly error = signal('');
   protected readonly reactions = () => this.store.config()?.reactions ?? [];
   protected drafts: Record<string, string> = {};
+  private lastLoad = 0;
 
   constructor() {
-    this.load();
+    void this.load();
+    this.router.events
+      .pipe(
+        filter((e): e is NavigationEnd => e instanceof NavigationEnd),
+        takeUntilDestroyed(),
+      )
+      .subscribe((e) => {
+        if (e.urlAfterRedirects.split(/[?#]/)[0] === '/inbox' && Date.now() - this.lastLoad > 400) {
+          void this.load();
+        }
+      });
   }
 
   async load(): Promise<void> {
+    this.lastLoad = Date.now();
     try {
       // Opened from the bot ("Reply anonymously") before opening the gift there
       if (this.store.gift()?.status === 'ready') {

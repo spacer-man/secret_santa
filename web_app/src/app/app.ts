@@ -16,6 +16,7 @@ import { SheetPages } from './core/sheet-pages';
 import { Store } from './core/store';
 import { Telegram } from './core/telegram';
 import { Handmade } from './core/handmade';
+import { TabReuseStrategy } from './core/tab-reuse';
 import { Theme } from './core/theme';
 import { Install } from './core/install';
 import { Snow } from './components/fx/snow';
@@ -93,6 +94,7 @@ export class App {
   protected readonly sheets = inject(SheetPages);
   private readonly tg = inject(Telegram);
   private readonly router = inject(Router);
+  private readonly tabReuse = inject(TabReuseStrategy);
   protected readonly pageRoll = inject(PageRoll);
 
   private readonly pageEl = viewChild.required<ElementRef<HTMLElement>>('pageEl');
@@ -127,6 +129,7 @@ export class App {
     this.router.events.pipe(filter((e) => e instanceof NavigationEnd)).subscribe((e) => {
       const path = (e as NavigationEnd).urlAfterRedirects.split(/[?#]/)[0];
       this.currentRoute.set(path);
+      if (!this.store.registered() || this.store.me()?.deleted) this.tabReuse.clear();
       if (this.sheets.active()) void this.sheets.close(true);
       this.showTabs.set(
         !this.store.me()?.deleted &&

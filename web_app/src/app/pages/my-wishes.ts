@@ -1,6 +1,8 @@
 import { Component, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { DatePipe, KeyValuePipe } from '@angular/common';
-import { RouterLink } from '@angular/router';
+import { NavigationEnd, Router, RouterLink } from '@angular/router';
+import { filter } from 'rxjs';
 import { Api, MyWish } from '../core/api';
 import { I18n, Key } from '../core/i18n';
 import { Store } from '../core/store';
@@ -54,14 +56,27 @@ export class MyWishesPage {
   protected readonly i18n = inject(I18n);
   private readonly api = inject(Api);
   private readonly store = inject(Store);
+  private readonly router = inject(Router);
   protected readonly wishes = this.store.wishes;
   protected readonly error = signal('');
+  private lastLoad = 0;
 
   constructor() {
-    this.load();
+    void this.load();
+    this.router.events
+      .pipe(
+        filter((e): e is NavigationEnd => e instanceof NavigationEnd),
+        takeUntilDestroyed(),
+      )
+      .subscribe((e) => {
+        if (e.urlAfterRedirects.split(/[?#]/)[0] === '/wishes' && Date.now() - this.lastLoad > 400) {
+          void this.load();
+        }
+      });
   }
 
   async load(): Promise<void> {
+    this.lastLoad = Date.now();
     try {
       await this.store.refreshWishes();
     } catch {

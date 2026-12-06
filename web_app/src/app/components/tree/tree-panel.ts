@@ -1,6 +1,8 @@
-import { Component, ElementRef, computed, inject, signal, viewChild } from '@angular/core';
+import { Component, DestroyRef, ElementRef, computed, inject, signal, viewChild } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { KeyValuePipe } from '@angular/common';
-import { Router } from '@angular/router';
+import { NavigationEnd, Router } from '@angular/router';
+import { filter } from 'rxjs';
 import { Api, MandarinTx, MyWish, TreeBall, TreeData } from '../../core/api';
 import { I18n } from '../../core/i18n';
 import { Store } from '../../core/store';
@@ -14,6 +16,7 @@ import { ShopSheet } from './shop-sheet';
 import { DebugPanel } from './debug-panel';
 import { SceneSwitch } from '../../core/scene-switch';
 import { PageRoll, PaperRollDirective, RollSide } from '../../core/page-roll';
+import { Handmade } from '../../core/handmade';
 import { SheetPages } from '../../core/sheet-pages';
 import { Mascot } from '../../core/mascot';
 import { City, DAYTIME_MODES, Daytime, DaytimeMode, PHASE_ICONS, Place } from '../../core/daytime';
@@ -49,7 +52,6 @@ type Sheet =
   | { kind: 'snow' }
   | { kind: 'daytime' }
   | { kind: 'lights' }
-  | { kind: 'shop' }
   | null;
 
 function readSeen(): Record<string, string> | null {
@@ -101,7 +103,8 @@ function readSeen(): Record<string, string> | null {
                 [daytime]="daytime.sun()"
                 [cabinLights]="shownLights()"
                 [paused]="
-                  sheet()?.kind === 'shop' ||
+                  !onHome() ||
+                  shopOpen() ||
                   sheet()?.kind === 'wallet' ||
                   !!sheets.active() ||
                   mascot.sheetOpen() ||
@@ -478,16 +481,6 @@ function readSeen(): Record<string, string> | null {
               </div>
             }
           }
-          @case ('shop') {
-            <!-- A lazy chunk: the shop is not in the first download -->
-            @defer (on immediate) {
-              <shop-sheet
-                [canPlace]="!scene3d()?.is2d()"
-                (changed)="load()"
-                (placeFigure)="startPlacing($event)"
-              />
-            }
-          }
           @case ('wallet') {
             <div class="sheet-emoji">🍊</div>
             <h2>{{ i18n.t('mandarins') }}: {{ tree()?.mandarins }}</h2>
@@ -530,6 +523,46 @@ function readSeen(): Record<string, string> | null {
       }
       }
     }
+
+    @if (shopMounted()) {
+      @let activeShop = shopOpen();
+      @let dormantShop = !activeShop && !shopWarming();
+      <div
+        #shopBackdrop
+        class="sheet-backdrop"
+        [class.sheet-dormant]="!activeShop"
+        tabindex="-1"
+        (click)="shopBackdropClick()"
+        (keydown.escape)="closeShop()"
+      ></div>
+      <div
+        #shopEl
+        class="sheet"
+        [class.tall]="activeShop || shopWarming()"
+        [class.sheet-dormant]="dormantShop"
+        [class.sheet-warming]="shopWarming()"
+        role="dialog"
+      >
+        @defer (on immediate) {
+          <shop-sheet
+            [canPlace]="!scene3d()?.is2d()"
+            (changed)="load()"
+            (placeFigure)="startPlacing($event)"
+          />
+        }
+      </div>
+      @if (activeShop) {
+        <button
+          class="theme-toggle icon-btn pin-tag sheet-close-pin"
+          [class.closing]="shopClosing()"
+          (click)="closeShop()"
+          [attr.aria-label]="i18n.t('close')"
+          [title]="i18n.t('close')"
+        >
+          ✕
+        </button>
+      }
+    }
   `,
 })
 export class TreePanel {
@@ -550,8 +583,19 @@ export class TreePanel {
   protected readonly debugTools = computed(() => !!this.store.me()?.debug);
   private readonly sceneSwitch = inject(SceneSwitch);
   protected readonly pageRoll = inject(PageRoll);
+  private readonly handmade = inject(Handmade);
   protected readonly sheets = inject(SheetPages);
   protected readonly mascot = inject(Mascot);
+  protected readonly onHome = signal(true);
+  protected readonly shopMounted = signal(false);
+  protected readonly shopOpen = signal(false);
+  protected readonly shopClosing = signal(false);
+  protected readonly shopWarming = signal(false);
+  private readonly shopEl = viewChild<ElementRef<HTMLElement>>('shopEl');
+  private readonly shopBackdrop = viewChild<ElementRef<HTMLElement>>('shopBackdrop');
+  private shopOpenedAt = 0;
+  private shopDormantRelease?: () => void;
+  private shopSeq = 0;
   /** Debug: 3D / 2D / no scene; `?scene=` works for everybody, the stored choice only for admins */
   protected readonly sceneMode = computed(() => {
     const mode = this.sceneSwitch.mode();
@@ -760,17 +804,62 @@ export class TreePanel {
   constructor() {
     this.load();
     this.shop.load();
-    this.warmUpShop();
+    const destroyRef = inject(DestroyRef);
+    destroyRef.onDestroy(() => this.shopDormantRelease?.());
+    this.router.events
+      .pipe(
+        filter((e): e is NavigationEnd => e instanceof NavigationEnd),
+        takeUntilDestroyed(destroyRef),
+      )
+      .subscribe((e) => {
+        const atHome = e.urlAfterRedirects.split(/[?#]/)[0] === '/';
+        const wasHome = this.onHome();
+        this.onHome.set(atHome);
+        if (atHome && !wasHome) void this.load();
+      });
+    this.warmUpShop(destroyRef);
   }
 
-  /** Prefetches the lazy shop chunk and thumbnails once the main thread is idle */
-  private warmUpShop(): void {
+  /** Prefetches the shop chunk, thumbnails, and mounts a dormant ShopSheet in idle time */
+  private warmUpShop(destroyRef: DestroyRef): void {
+    let cancelled = false;
+    let timerId = 0;
+    let idleId = 0;
     const run = () => {
+      if (cancelled) return;
       void import('./shop-sheet');
       this.shop.preloadImages();
+      if (this.shopMounted()) return;
+      this.shopWarming.set(true);
+      this.shopMounted.set(true);
+      const finishWarm = (tries = 0) => {
+        if (cancelled || this.shopOpen()) {
+          this.shopWarming.set(false);
+          return;
+        }
+        const el = this.shopEl()?.nativeElement;
+        if (el && el.querySelector('shop-sheet') && el.offsetHeight > 80) {
+          this.handmade.flush();
+          // Give lazy tabs a brief moment to draw SVGs during warmup before parking dormant
+          if (tries >= 5 || el.querySelectorAll('.shop-card').length >= 1) {
+            this.shopDormantRelease ??= this.handmade.pause(el);
+            this.shopWarming.set(false);
+            return;
+          }
+        }
+        if (tries < 20) timerId = window.setTimeout(() => finishWarm(tries + 1), 80);
+        else this.shopWarming.set(false);
+      };
+      timerId = window.setTimeout(() => finishWarm(), 80);
     };
-    if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: 2500 });
-    else setTimeout(run, 800);
+    if (typeof requestIdleCallback === 'function')
+      idleId = requestIdleCallback(run, { timeout: 2500 });
+    else timerId = window.setTimeout(run, 900);
+    destroyRef.onDestroy(() => {
+      cancelled = true;
+      if (idleId && typeof cancelIdleCallback === 'function') cancelIdleCallback(idleId);
+      clearTimeout(timerId);
+    });
   }
 
   async load(): Promise<void> {
@@ -833,7 +922,7 @@ export class TreePanel {
   private sheetOpenedAt = 0;
 
   protected isTallSheet(kind: NonNullable<Sheet>['kind']): boolean {
-    return kind === 'shop' || kind === 'wallet';
+    return kind === 'wallet';
   }
 
   protected sheetSide(kind: NonNullable<Sheet>['kind']): RollSide {
@@ -860,6 +949,7 @@ export class TreePanel {
       return;
     }
     const seq = ++this.sheetSeq;
+    if (this.shopOpen()) await this.closeShop();
     if (cur) await this.closeSheet();
     if (seq !== this.sheetSeq || this.sheet()) return;
     this.sheetClosing.set(false);
@@ -969,7 +1059,56 @@ export class TreePanel {
 
   async openShop(): Promise<void> {
     this.tg.haptic('light');
-    await this.openSheet({ kind: 'shop' });
+    if (this.shopOpen() || this.shopClosing()) return;
+    const seq = ++this.shopSeq;
+    if (this.sheet()) await this.closeSheet();
+    if (seq !== this.shopSeq || this.shopOpen()) return;
+    this.shopWarming.set(false);
+    this.shopMounted.set(true);
+    this.shopDormantRelease?.();
+    this.shopDormantRelease = undefined;
+    this.shopOpenedAt = performance.now();
+    this.shopOpen.set(true);
+    void this.shop.load();
+
+    for (let i = 0; i < 6 && !this.shopEl()?.nativeElement; i++) {
+      await new Promise((res) => setTimeout(res, 0));
+      if (seq !== this.shopSeq || !this.shopOpen()) return;
+    }
+    const el = this.shopEl()?.nativeElement;
+    const backdrop = this.shopBackdrop()?.nativeElement;
+    if (!el || seq !== this.shopSeq || !this.shopOpen()) return;
+
+    el.scrollTop = 0;
+    this.handmade.flush();
+    this.pageRoll.openElement(el, backdrop, 0, 'top');
+  }
+
+  protected shopBackdropClick(): void {
+    if (performance.now() - this.shopOpenedAt < 450) return;
+    void this.closeShop();
+  }
+
+  async closeShop(): Promise<void> {
+    if (!this.shopOpen() || this.shopClosing()) return;
+    this.shopSeq++;
+    this.shopClosing.set(true);
+    try {
+      const el = this.shopEl()?.nativeElement;
+      const backdrop = this.shopBackdrop()?.nativeElement;
+      await this.pageRoll.closeElement(el, backdrop, 0, 'top');
+      if (el) {
+        el.style.visibility = '';
+        this.shopDormantRelease ??= this.handmade.pause(el);
+      }
+      if (backdrop) {
+        backdrop.style.opacity = '';
+        backdrop.style.transition = '';
+      }
+      this.shopOpen.set(false);
+    } finally {
+      this.shopClosing.set(false);
+    }
   }
 
   /** From the shop: close it and let the user pick a yard place for the figure */
@@ -979,7 +1118,7 @@ export class TreePanel {
     this.preview.set(null);
     this.cornerFocused.set(false);
     this.decorMode.set(true);
-    void this.closeSheet();
+    void this.closeShop();
   }
 
   /** From a corner back to the view of the whole yard (the decorate mode stays on) */

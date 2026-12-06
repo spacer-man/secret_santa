@@ -1248,6 +1248,15 @@ blockquote {
   margin-inline: 2.6rem;
   padding-inline: 0;
 }
+.sheet-dormant {
+  display: none !important;
+}
+.sheet-warming {
+  visibility: hidden !important;
+  pointer-events: none !important;
+  opacity: 0 !important;
+  z-index: -1 !important;
+}
 .earn b.neg {
   color: var(--second-text-color);
 }

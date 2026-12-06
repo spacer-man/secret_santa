@@ -1,4 +1,4 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, effect, inject, input, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import {
   AccountSummary,
@@ -302,6 +302,8 @@ export class SettingsPage {
   protected readonly kinds = KINDS;
   protected readonly kindLabel = KIND_LABEL;
   protected readonly sides = ['mine', 'other'] as const;
+  readonly active = input(true);
+
   protected readonly mergeRows: { key: Counted; label: Key }[] = [
     { key: 'wishes', label: 'mergeWishes' },
     { key: 'mandarins', label: 'mergeMandarins' },
@@ -338,8 +340,11 @@ export class SettingsPage {
   });
 
   constructor() {
-    this.push.refresh(this.store.config()?.vapid_public_key);
-    void this.loadSessions();
+    effect(() => {
+      if (!this.active()) return;
+      this.push.refresh(this.store.config()?.vapid_public_key);
+      void this.loadSessions();
+    });
   }
 
   protected linked(kind: IdentityKind): boolean {

@@ -1022,6 +1022,8 @@ interface Drawing {
   spent: boolean;
   /** Timer that ends the redraw animation */
   settle?: number;
+  /** Marked while temporarily detached by RouteReuseStrategy so SVGs stay cached in RAM */
+  detached?: boolean;
   /** Drawings made ahead of time or already shown (see `render`), the last few */
   cache?: Map<string, Rendered>;
   scribbles?: Map<string, string[]>;
@@ -1397,7 +1399,7 @@ export class Handmade {
         this.globalPause--;
       }
       for (const [el, d] of this.drawings) {
-        if (!this.isFrozen(el)) {
+        if (!d.detached && !this.isFrozen(el)) {
           d.boiling?.forEach((a) => {
             if (a.playState === 'paused') a.play();
           });
@@ -1438,10 +1440,36 @@ export class Handmade {
     });
   }
 
+  /** Releases any detached RouteReuseStrategy drawings under `root` when a route handle is evicted. */
+  releaseDetachedRoot(root: HTMLElement): void {
+    root.removeAttribute('data-hm-keep');
+    this.scan();
+  }
+
   private scan(): void {
-    // Forget what has left the page or is no longer what it was (a tab that stopped being active…)
+    // Forget what has permanently left the page, while keeping elements detached by RouteReuseStrategy
     this.drawings.forEach((d, el) => {
-      if (el.isConnected && kindOf(el) === d.kind) return;
+      if (!el.isConnected) {
+        if (el.closest('[data-hm-keep]')) {
+          if (!d.detached) {
+            d.detached = true;
+            this.resizes.unobserve(el);
+            d.boiling?.forEach((a) => a.pause());
+          }
+          return;
+        }
+      } else if (kindOf(el) === d.kind) {
+        if (d.detached) {
+          d.detached = false;
+          this.resizes.observe(el);
+          if (!this.isFrozen(el)) {
+            d.boiling?.forEach((a) => {
+              if (a.playState === 'paused') a.play();
+            });
+          }
+        }
+        return;
+      }
       this.resizes.unobserve(el);
       d.svg.remove();
       d.outline?.remove();

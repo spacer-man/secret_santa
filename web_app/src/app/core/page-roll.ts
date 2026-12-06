@@ -144,8 +144,10 @@ function animateRoll(spec: RollSpec): () => void {
 
     let apply: (p: number) => void;
     if (side === 'left' || side === 'right') {
-      // Top cap protrudes slightly above the card to look three-dimensional, while the bottom stays flush.
-      const topExtra = 7;
+      // Top cap protrudes slightly above the card to look three-dimensional, and the coiled bottom
+      // sits just below the card border so pencil strokes stay tucked cleanly behind the scroll.
+      const topExtra = 8;
+      const bottomExtra = 5;
       roll.style.left = '0px';
       roll.style.width = '';
       let lastTop = -1;
@@ -154,7 +156,7 @@ function animateRoll(spec: RollSpec): () => void {
       const syncSideBox = (r: DOMRect) => {
         if (r.height <= 0) return;
         const rTop = r.top - topExtra;
-        const rH = r.height + topExtra;
+        const rH = r.height + topExtra + bottomExtra;
         if (Math.abs(rTop - lastTop) > 0.4 || Math.abs(rH - lastH) > 0.4) {
           lastTop = rTop;
           lastH = rH;

@@ -1909,10 +1909,13 @@ export function paperRollGraphic(
   }
 
   // Left / top end cap arc
+  const startCapArc: Pt[] = [];
   for (let i = 1; i < capSteps; i++) {
     const a = Math.PI / 2 + (i / capSteps) * Math.PI;
     const j = noise1(i * 1.1 + seed * 9.3) * 1.1;
-    bodyPts.push(pt(cap + Math.cos(a) * (cap - 0.5 + j), T / 2 + Math.sin(a) * (T / 2 - 1)));
+    const p = pt(cap + Math.cos(a) * (cap - 0.5 + j), T / 2 + Math.sin(a) * (T / 2 - 1));
+    startCapArc.push(p);
+    bodyPts.push(p);
   }
 
   const clipPath = `path("${blob(bodyPts)}")`;
@@ -1921,6 +1924,14 @@ export function paperRollGraphic(
   const outlines =
     ribbon(edgeA, { w: 1.5, seed: seed + 1, jit: 0.75, taper: 0.45 }) +
     ribbon(edgeB.slice().reverse(), { w: 1.5, seed: seed + 2, jit: 0.75, taper: 0.45 });
+
+  // Vertical rolls are viewed from the bottom end: the top cap curves away without an open spiral.
+  const startCapOutline = ribbon([edgeB[0], ...startCapArc, edgeA[0]], {
+    w: 1.4,
+    seed: seed + 11,
+    jit: 0.55,
+    taper: 0.35,
+  });
 
   // Subtle longitudinal paper fibers/scratches along the rolled sheet body
   let fibers = '';
@@ -1968,7 +1979,7 @@ export function paperRollGraphic(
     `<svg class="hm-roll-svg" width="${r1(w)}" height="${r1(h)}" viewBox="0 0 ${r1(w)} ${r1(h)}" aria-hidden="true">` +
     `<g opacity="0.13">${fibers}</g>` +
     outlines +
-    endCoil(cap, seed + 11) +
+    (horiz ? endCoil(cap, seed + 11) : startCapOutline) +
     endCoil(L - cap, seed + 29) +
     `</svg>`;
 

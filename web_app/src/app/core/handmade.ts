@@ -1272,16 +1272,19 @@ function toothMask(name: string, field: Float32Array, min: number): void {
 @Injectable({ providedIn: 'root' })
 export class Handmade {
   private readonly drawings = new Map<HTMLElement, Drawing>();
-  private pauseCount = 0;
+  private globalPause = 0;
+  private readonly frozenScopes = new Map<HTMLElement, number>();
   private frozenScan = false;
   private readonly frozenResizes = new Set<HTMLElement>();
   // Redraw on the next frame: changing the drawing inside the callback makes the observer loop
   private readonly resizes = new ResizeObserver((entries) => {
-    if (this.pauseCount > 0) {
-      for (const e of entries) this.frozenResizes.add(e.target as HTMLElement);
-      return;
+    const live: HTMLElement[] = [];
+    for (const e of entries) {
+      const target = e.target as HTMLElement;
+      if (this.isFrozen(target)) this.frozenResizes.add(target);
+      else live.push(target);
     }
-    requestAnimationFrame(() => this.redrawBatch(entries.map((e) => e.target as HTMLElement)));
+    if (live.length) requestAnimationFrame(() => this.redrawBatch(live));
   });
   private observer?: MutationObserver;
   private counter = 0;
@@ -1346,54 +1349,86 @@ export class Handmade {
     else setTimeout(buildGrain, 120);
   }
 
+  private isFrozen(el: Element): boolean {
+    if (this.globalPause > 0) return true;
+    for (const scope of this.frozenScopes.keys()) {
+      if (scope.contains(el)) return true;
+    }
+    return false;
+  }
+
+  /** Synchronously drains pending MutationObserver records and draws any new undrawn hosts. */
+  flush(): void {
+    const recs = this.observer?.takeRecords();
+    if (this.queued || (recs && recs.length)) {
+      this.queued = false;
+      this.scan();
+    }
+  }
+
   /**
-   * Freezes idle button pre-rendering, boiling WAAPI layers, and resize/DOM rescans while a
-   * scroll roll or crumple transition is actively animating. Returns an idempotent resume callback.
+   * Freezes idle button pre-rendering, boiling WAAPI layers, and resize redraws inside `scope`
+   * (or globally when `scope` is omitted) after ensuring current DOM elements are already drawn.
+   * Returns an idempotent resume callback.
    */
-  pause(): () => void {
+  pause(scope?: HTMLElement): () => void {
+    this.flush();
     let released = false;
-    if (++this.pauseCount === 1) {
-      if (this.queued) {
-        this.queued = false;
-        this.scan();
+    if (scope) {
+      this.frozenScopes.set(scope, (this.frozenScopes.get(scope) ?? 0) + 1);
+      for (const [el, d] of this.drawings) {
+        if (scope.contains(el)) d.boiling?.forEach((a) => a.pause());
       }
-      for (const d of this.drawings.values()) {
-        d.boiling?.forEach((a) => a.pause());
+    } else {
+      if (++this.globalPause === 1) {
+        for (const d of this.drawings.values()) {
+          d.boiling?.forEach((a) => a.pause());
+        }
       }
     }
     return () => {
       if (released) return;
       released = true;
-      if (this.pauseCount > 0 && --this.pauseCount === 0) {
-        for (const d of this.drawings.values()) {
+      if (scope) {
+        const left = (this.frozenScopes.get(scope) ?? 1) - 1;
+        if (left > 0) this.frozenScopes.set(scope, left);
+        else this.frozenScopes.delete(scope);
+      } else if (this.globalPause > 0) {
+        this.globalPause--;
+      }
+      for (const [el, d] of this.drawings) {
+        if (!this.isFrozen(el)) {
           d.boiling?.forEach((a) => {
             if (a.playState === 'paused') a.play();
           });
         }
-        if (this.frozenScan) {
-          this.frozenScan = false;
-          this.schedule();
+      }
+      if (this.frozenScan && this.globalPause === 0 && this.frozenScopes.size === 0) {
+        this.frozenScan = false;
+        this.schedule();
+      }
+      if (this.frozenResizes.size) {
+        const live: HTMLElement[] = [];
+        for (const el of Array.from(this.frozenResizes)) {
+          if (!this.isFrozen(el)) {
+            this.frozenResizes.delete(el);
+            live.push(el);
+          }
         }
-        if (this.frozenResizes.size) {
-          const els = Array.from(this.frozenResizes);
-          this.frozenResizes.clear();
-          requestAnimationFrame(() => {
-            if (this.pauseCount === 0) this.redrawBatch(els);
-          });
-        }
-        if (this.pending.size && !this.idleQueued) {
-          const el = this.pending.values().next().value;
-          if (el) this.ahead(el);
+        if (live.length) requestAnimationFrame(() => this.redrawBatch(live));
+      }
+      if (this.pending.size && !this.idleQueued) {
+        for (const el of this.pending) {
+          if (!this.isFrozen(el)) {
+            this.ahead(el);
+            break;
+          }
         }
       }
     };
   }
 
   private schedule(): void {
-    if (this.pauseCount > 0) {
-      this.frozenScan = true;
-      return;
-    }
     if (this.queued) return;
     this.queued = true;
     // Draw in a microtask before the browser paints newly inserted buttons/cards
@@ -1454,8 +1489,17 @@ export class Handmade {
       if (el.matches(BUTTONS)) el.classList.add('hm-btn');
       this.resizes.observe(el);
     }
+    const live: HTMLElement[] = [];
+    for (let i = 0; i < matched.length; i++) {
+      const el = matched[i];
+      if (!el.classList.contains('hm-ready') || !this.isFrozen(el)) {
+        live.push(el);
+      } else {
+        this.frozenResizes.add(el);
+      }
+    }
     // Phase 3 (batch read + batch write): measure all boxes once, then update SVG markup
-    this.redrawBatch(matched);
+    this.redrawBatch(live);
     // Drop attribute mutations added by scan/redrawBatch itself so it doesn't re-run
     this.observer?.takeRecords();
   }
@@ -1534,12 +1578,13 @@ export class Handmade {
     let html = '';
     const { markups, pieces } = this.render(el, d, w, h, d.nonce, d.press, box?.titleSpan);
     const free = d.free && !CALM;
+    const frozen = this.isFrozen(el);
     if (free) {
       // The first variant stays in the drawing, the others go to their own layers
       html = `<g class="hm-v">${markups[0]}</g>`;
       this.freeLayers(d, markups.slice(1));
-      // Pressed, hovered or being drawn anew: it stands still (only the first layer is seen)
-      this.freeShow(d, !animate && !d.hover && !d.press);
+      // Pressed, hovered, being drawn anew, or frozen during roll: stands still
+      this.freeShow(d, !animate && !d.hover && !d.press, frozen);
     } else
       markups.forEach(
         (markup, v) => (html += `<g class="hm-v"${v ? ' style="display:none"' : ''}>${markup}</g>`),
@@ -1617,13 +1662,10 @@ export class Handmade {
     if (this.idleQueued) return;
     this.idleQueued = true;
     const work = (deadline: { timeRemaining(): number }) => {
-      if (this.pauseCount > 0) {
-        this.idleQueued = false;
-        return;
-      }
       let done = 0;
       for (const target of this.pending) {
         if (done >= 2 || deadline.timeRemaining() < 6) break;
+        if (this.isFrozen(target)) continue;
         this.pending.delete(target);
         const d = this.drawings.get(target);
         const w = target.offsetWidth;
@@ -1641,7 +1683,7 @@ export class Handmade {
           if (!d.boils && HOVER) this.scribble(target, d, w, h, d.nonce + 1);
         }
       }
-      if (this.pending.size) whenIdle(work);
+      if (this.pending.size && Array.from(this.pending).some((t) => !this.isFrozen(t))) whenIdle(work);
       else this.idleQueued = false;
     };
     whenIdle(work);
@@ -1690,7 +1732,7 @@ export class Handmade {
    * variant was seen — the hatching of the main button blinked. A variant also stays a
    * little longer than its share, so the next one is always there before it goes.
    */
-  private freeShow(d: Drawing, on: boolean): void {
+  private freeShow(d: Drawing, on: boolean, startPaused = false): void {
     d.boiling?.forEach((a) => a.cancel());
     d.boiling = undefined;
     const layers = d.layers ?? [];
@@ -1714,6 +1756,7 @@ export class Handmade {
         iterationStart: 1 - i * share,
       });
       a.startTime = 0;
+      if (startPaused) a.pause();
       return a;
     });
   }

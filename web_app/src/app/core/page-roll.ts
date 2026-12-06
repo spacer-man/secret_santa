@@ -73,8 +73,10 @@ interface RollSpec {
   duration: number;
   overshoot: number;
   centerX: boolean;
+  fullscreen?: boolean;
   bottomInset?: number;
   backdrop?: HTMLElement | null;
+  onBeforeFreeze?: (freezeBg: boolean) => void;
   onFinish?: () => void;
 }
 
@@ -155,6 +157,9 @@ function animateRoll(spec: RollSpec): () => void {
       return;
     }
 
+    let frozenBg = !!spec.fullscreen || h >= vh * 0.75;
+    spec.onBeforeFreeze?.(frozenBg);
+    cur = el.getBoundingClientRect();
     el.style.willChange = side === 'pop' ? 'transform, opacity' : 'clip-path';
     el.style.pointerEvents = 'none';
     el.classList.add('hm-frozen');
@@ -178,6 +183,10 @@ function animateRoll(spec: RollSpec): () => void {
           dirty = false;
           if (done) return;
           cur = el.getBoundingClientRect();
+          if (!frozenBg && cur.height >= vh * 0.75) {
+            frozenBg = true;
+            spec.onBeforeFreeze?.(true);
+          }
           onResizeBox?.(cur);
         });
       });
@@ -443,15 +452,23 @@ export class PageRoll {
   private waitingForIn = false;
   private readonly activeOverlays = new WeakMap<HTMLElement, () => void>();
 
-  private trackRoll(): () => void {
+  private trackRoll(el: HTMLElement, freezeBg: boolean): () => void {
     let released = false;
-    const resumeHm = this.handmade.pause();
-    if (++this.activeRolls === 1) this.rolling.set(true);
+    const resumeHm = this.handmade.pause(freezeBg ? undefined : el);
+    if (freezeBg && ++this.activeRolls === 1) {
+      this.rolling.set(true);
+      document.querySelector('snow')?.classList.add('hm-frozen');
+      document.querySelector('mascot-guide')?.classList.add('hm-frozen');
+    }
     return () => {
       if (released) return;
       released = true;
       resumeHm();
-      if (this.activeRolls > 0 && --this.activeRolls === 0) this.rolling.set(false);
+      if (freezeBg && this.activeRolls > 0 && --this.activeRolls === 0) {
+        this.rolling.set(false);
+        document.querySelector('snow')?.classList.remove('hm-frozen');
+        document.querySelector('mascot-guide')?.classList.remove('hm-frozen');
+      }
     };
   }
 
@@ -497,7 +514,7 @@ export class PageRoll {
     }
     const z = (Number(getComputedStyle(el).zIndex) || 31) + 1;
     const roll = side === 'pop' ? null : createRollDom(z, side);
-    const releaseRoll = this.trackRoll();
+    let releaseRoll: (() => void) | undefined;
     let stopped = false;
     const clearStyles = () => {
       el.classList.remove('hm-frozen');
@@ -521,13 +538,22 @@ export class PageRoll {
       overshoot,
       centerX: false,
       backdrop,
+      onBeforeFreeze: (freezeBg) => {
+        if (stopped) return;
+        if (freezeBg && releaseRoll) {
+          releaseRoll();
+          releaseRoll = undefined;
+        }
+        releaseRoll ??= this.trackRoll(el, freezeBg);
+      },
       onFinish: () => {
         if (stopped) return;
         stopped = true;
         this.activeOverlays.delete(el);
         roll?.remove();
         clearStyles();
-        releaseRoll();
+        releaseRoll?.();
+        releaseRoll = undefined;
       },
     });
     this.activeOverlays.set(el, () => {
@@ -536,7 +562,8 @@ export class PageRoll {
       cancel();
       roll?.remove();
       clearStyles();
-      releaseRoll();
+      releaseRoll?.();
+      releaseRoll = undefined;
     });
   }
 
@@ -553,7 +580,7 @@ export class PageRoll {
 
     const z = (Number(getComputedStyle(el).zIndex) || 31) + 1;
     const roll = side === 'pop' ? null : createRollDom(z, side);
-    const releaseRoll = this.trackRoll();
+    let releaseRoll: (() => void) | undefined;
     return new Promise<void>((resolve) => {
       let settled = false;
       const done = () => {
@@ -568,7 +595,8 @@ export class PageRoll {
         el.style.opacity = '';
         el.style.willChange = '';
         el.style.visibility = 'hidden';
-        releaseRoll();
+        releaseRoll?.();
+        releaseRoll = undefined;
         resolve();
       };
       const cancel = animateRoll({
@@ -580,6 +608,9 @@ export class PageRoll {
         overshoot,
         centerX: false,
         backdrop,
+        onBeforeFreeze: (freezeBg) => {
+          if (!settled && !releaseRoll) releaseRoll = this.trackRoll(el, freezeBg);
+        },
         onFinish: done,
       });
       this.activeOverlays.set(el, () => {
@@ -615,7 +646,6 @@ export class PageRoll {
     this.waitingForIn = false;
 
     const tabsH = document.querySelector('.tabs')?.getBoundingClientRect().height ?? 0;
-    this.releasePageRoll ??= this.trackRoll();
 
     return new Promise<void>((resolve) => {
       let resolved = false;
@@ -624,12 +654,14 @@ export class PageRoll {
         resolved = true;
         this.cancelPageAnim = undefined;
         if (id === this.seq) {
+          page.classList.remove('hm-frozen');
           page.style.clipPath = 'inset(0px 0px 100% 0px)';
           page.style.pointerEvents = '';
           roll.style.opacity = '1';
           window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
           this.waitingForIn = true;
         } else {
+          page.classList.remove('hm-frozen');
           page.style.pointerEvents = '';
         }
         resolve();
@@ -642,7 +674,11 @@ export class PageRoll {
         duration: ROLL_MS,
         overshoot: 0,
         centerX: true,
+        fullscreen: true,
         bottomInset: tabsH,
+        onBeforeFreeze: () => {
+          if (id === this.seq) this.releasePageRoll ??= this.trackRoll(page, true);
+        },
         onFinish: done,
       });
       this.cancelPageAnim = () => {
@@ -671,7 +707,11 @@ export class PageRoll {
       duration: ROLL_MS,
       overshoot: 0,
       centerX: true,
+      fullscreen: true,
       bottomInset: tabsH,
+      onBeforeFreeze: () => {
+        if (id === this.seq) this.releasePageRoll ??= this.trackRoll(page, true);
+      },
       onFinish: () => {
         if (id === this.seq) this.reset();
       },

@@ -26,7 +26,7 @@ import { SheetHost } from './components/sheet-host';
   selector: 'app-root',
   imports: [RouterOutlet, RouterLink, RouterLinkActive, Snow, MascotGuide, SheetHost],
   template: `
-    <snow [class.hm-frozen]="pageRoll.rolling()" />
+    <snow />
     <main #pageEl class="page" [class.with-tabs]="showTabs()">
       <div class="sheet-pins">
         <button
@@ -83,7 +83,7 @@ import { SheetHost } from './components/sheet-host';
       <div class="toast" role="status">{{ toast }}</div>
     }
 
-    <mascot-guide [class.hm-frozen]="pageRoll.rolling()" [route]="currentRoute()" [active]="showTabs()" />
+    <mascot-guide [route]="currentRoute()" [active]="showTabs()" />
     <app-sheet-host />
   `,
 })

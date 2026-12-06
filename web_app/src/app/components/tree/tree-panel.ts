@@ -842,6 +842,7 @@ export class TreePanel {
           this.handmade.flush();
           // Give lazy tabs a brief moment to draw SVGs during warmup before parking dormant
           if (tries >= 5 || el.querySelectorAll('.shop-card').length >= 1) {
+            el.style.visibility = 'hidden';
             this.shopDormantRelease ??= this.handmade.pause(el);
             this.shopWarming.set(false);
             return;
@@ -1098,12 +1099,8 @@ export class TreePanel {
       const backdrop = this.shopBackdrop()?.nativeElement;
       await this.pageRoll.closeElement(el, backdrop, 0, 'top');
       if (el) {
-        el.style.visibility = '';
+        el.style.visibility = 'hidden';
         this.shopDormantRelease ??= this.handmade.pause(el);
-      }
-      if (backdrop) {
-        backdrop.style.opacity = '';
-        backdrop.style.transition = '';
       }
       this.shopOpen.set(false);
     } finally {

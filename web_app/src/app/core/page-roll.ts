@@ -165,6 +165,7 @@ function animateRoll(spec: RollSpec): () => void {
     el.classList.add('hm-frozen');
     if (backdrop) {
       if (dir === 'in') {
+        backdrop.style.pointerEvents = '';
         backdrop.style.opacity = '0';
         void backdrop.offsetHeight;
       }
@@ -532,6 +533,7 @@ export class PageRoll {
       if (backdrop) {
         backdrop.style.opacity = '';
         backdrop.style.transition = '';
+        backdrop.style.pointerEvents = '';
       }
     };
     const cancel = animateRoll({

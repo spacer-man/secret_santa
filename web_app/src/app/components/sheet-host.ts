@@ -227,6 +227,7 @@ export class SheetHost {
         const el = r.el()?.nativeElement;
         if (el && el.offsetHeight > 80) {
           this.handmade.flush();
+          el.style.visibility = 'hidden';
           this.dormantRelease[kind] ??= this.handmade.pause(el);
           r.warming.set(false);
           return;
@@ -277,6 +278,7 @@ export class SheetHost {
     const el = this.refsFor(kind).el()?.nativeElement;
     if (!el) return;
     this.pageRoll.cancelElement(el);
+    el.style.visibility = 'hidden';
     this.dormantRelease[kind] ??= this.handmade.pause(el);
   }
 
@@ -312,11 +314,7 @@ export class SheetHost {
           ? this.tzBackdrop()?.nativeElement
           : this.refsFor(kind).backdrop()?.nativeElement;
       await this.pageRoll.closeElement(el, backdrop, 0, 'top');
-      if (el && kind !== 'timezone') el.style.visibility = '';
-      if (backdrop && kind !== 'timezone') {
-        backdrop.style.opacity = '';
-        backdrop.style.transition = '';
-      }
+      if (el && kind !== 'timezone') el.style.visibility = 'hidden';
       this.sheets.active.set(null);
     } finally {
       this.sheets.closing.set(false);

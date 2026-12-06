@@ -106,7 +106,7 @@ function classAffectsDrawing(oldVal: string | null, el: Element): boolean {
 
 /** What "boils": a few variants of the drawing are shown in turn, as in drawn animation */
 const BOILING =
-  '.seal, .btn-primary, .doodle, .load-bar, .load-bar > span, .hero-emoji, .sheet-emoji';
+  '.seal, .btn-primary, .doodle, .load-bar, .load-bar > span, .hero-emoji, .sheet-emoji, .mascot-fab';
 /**
  * Every boiling drawing is "free": each variant is its own layer and CSS switches them
  * (the compositor does it, not a timer). It goes on while the page is busy (the loading
@@ -115,6 +115,8 @@ const BOILING =
 const FREE_BOIL = BOILING;
 const BOIL_VARIANTS = 4;
 const BOIL_FPS = 6;
+/** Mascot badge ring boils 1.5x slower than the mascot itself (460 ms * 1.5 = 690 ms). */
+const MASCOT_FAB_BOIL_MS = 690;
 
 // ====== Seeded randomness ====== //
 const hash = (n: number): number => {
@@ -1004,6 +1006,8 @@ interface Drawing {
   svg: SVGSVGElement;
   size: string;
   boils: boolean;
+  /** Interval per boil frame in ms (`freeShow`). */
+  boilStepMs: number;
   /** The pointer is over the element / the element is pressed (buttons only) */
   hover: boolean;
   press: boolean;
@@ -1507,6 +1511,7 @@ export class Handmade {
         svg,
         size: '',
         boils: el.matches(BOILING),
+        boilStepMs: el.matches('.mascot-fab') ? MASCOT_FAB_BOIL_MS : 1000 / BOIL_FPS,
         hover: false,
         press: false,
         nonce: 0,
@@ -1775,7 +1780,7 @@ export class Handmade {
       { opacity: 0, offset: share + 0.0121 },
       { opacity: 0, offset: 1 },
     ];
-    const duration = (all.length * 1000) / BOIL_FPS;
+    const duration = all.length * d.boilStepMs;
     d.boiling = all.map((el, i) => {
       // Variant i is seen during its own share of the cycle
       const a = el.animate(frames, {

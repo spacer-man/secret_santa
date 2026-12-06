@@ -12,6 +12,7 @@ import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } fro
 import { filter } from 'rxjs';
 import { I18n } from './core/i18n';
 import { PageRoll } from './core/page-roll';
+import { Seo } from './core/seo';
 import { SheetPages } from './core/sheet-pages';
 import { Store } from './core/store';
 import { Telegram } from './core/telegram';
@@ -124,7 +125,7 @@ export class App {
       this.pageRoll.attach(this.pageEl().nativeElement, this.rollEl().nativeElement),
     );
     document.documentElement.lang = this.i18n.lang();
-    document.title = this.i18n.t('appName');
+    inject(Seo).bind(this.currentRoute, this.sheets.active);
 
     this.router.events.pipe(filter((e) => e instanceof NavigationEnd)).subscribe((e) => {
       const path = (e as NavigationEnd).urlAfterRedirects.split(/[?#]/)[0];

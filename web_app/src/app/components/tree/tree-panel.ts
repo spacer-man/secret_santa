@@ -1,6 +1,16 @@
-import { Component, computed, inject, signal, viewChild } from '@angular/core';
+import {
+  Component,
+  DestroyRef,
+  ElementRef,
+  computed,
+  inject,
+  signal,
+  viewChild,
+} from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { KeyValuePipe } from '@angular/common';
-import { Router } from '@angular/router';
+import { NavigationEnd, Router } from '@angular/router';
+import { filter } from 'rxjs';
 import { Api, MandarinTx, MyWish, TreeBall, TreeData } from '../../core/api';
 import { I18n } from '../../core/i18n';
 import { Store } from '../../core/store';
@@ -13,6 +23,10 @@ import { LIGHT_SKINS } from '../tree3d/skins';
 import { ShopSheet } from './shop-sheet';
 import { DebugPanel } from './debug-panel';
 import { SceneSwitch } from '../../core/scene-switch';
+import { PageRoll, PaperRollDirective, RollSide } from '../../core/page-roll';
+import { Handmade } from '../../core/handmade';
+import { SheetPages } from '../../core/sheet-pages';
+import { Mascot } from '../../core/mascot';
 import { City, DAYTIME_MODES, Daytime, DaytimeMode, PHASE_ICONS, Place } from '../../core/daytime';
 
 const SEEN_KEY = 'santa.tree.seen';
@@ -46,7 +60,6 @@ type Sheet =
   | { kind: 'snow' }
   | { kind: 'daytime' }
   | { kind: 'lights' }
-  | { kind: 'shop' }
   | null;
 
 function readSeen(): Record<string, string> | null {
@@ -60,7 +73,7 @@ function readSeen(): Record<string, string> | null {
 /** The tree with its HUD: mandarins, festive level, ball/star/wallet sheets */
 @Component({
   selector: 'tree-panel',
-  imports: [Tree3d, BallArt, BallDefs, KeyValuePipe, ShopSheet, DebugPanel],
+  imports: [Tree3d, BallArt, BallDefs, KeyValuePipe, ShopSheet, DebugPanel, PaperRollDirective],
   template: `
     @if (tree(); as t) {
       <section class="tree-card">
@@ -97,6 +110,14 @@ function readSeen(): Record<string, string> | null {
                 [snowfall]="shownSnow()"
                 [daytime]="daytime.sun()"
                 [cabinLights]="shownLights()"
+                [paused]="
+                  !onHome() ||
+                  shopOpen() ||
+                  sheet()?.kind === 'wallet' ||
+                  !!sheets.active() ||
+                  mascot.sheetOpen() ||
+                  pageRoll.rolling()
+                "
                 (cabinClick)="openLights()"
                 (padClick)="openPad($event)"
                 (focused)="cornerFocused.set(true)"
@@ -105,7 +126,7 @@ function readSeen(): Record<string, string> | null {
                 [newLit]="newLit()"
                 (ballClick)="openBall($event)"
                 (addBall)="router.navigateByUrl('/new')"
-                (starClick)="sheet.set({ kind: 'star' })"
+                (starClick)="openSheet({ kind: 'star' })"
               />
             }
           }
@@ -142,7 +163,7 @@ function readSeen(): Record<string, string> | null {
           </button>
           <button
             class="snow-btn daytime-btn"
-            (click)="sheet.set({ kind: 'daytime' })"
+            (click)="openSheet({ kind: 'daytime' })"
             [attr.aria-label]="i18n.t('daytime')"
           >
             {{ phaseIcons[daytime.phase()] }}
@@ -168,317 +189,389 @@ function readSeen(): Record<string, string> | null {
     }
 
     @if (sheet(); as s) {
-      <div
-        class="sheet-backdrop"
-        [class.clear]="s.kind === 'lights'"
-        tabindex="-1"
-        (click)="backdropClick()"
-        (keydown.escape)="closeSheet()"
-      ></div>
-      <div
-        class="sheet"
-        [class.compact]="s.kind === 'lights'"
-        [class.tall]="s.kind === 'shop'"
-        role="dialog"
-      >
-        @switch (s.kind) {
-          @case ('ball') {
-            @if (s.kind === 'ball') {
-              <svg viewBox="-40 -40 80 80" class="sheet-ball">
-                <defs ballDefs></defs>
-                <g
-                  ballArt
-                  [color]="s.ball.color"
-                  [pattern]="s.ball.pattern"
-                  [state]="s.ball.state"
-                ></g>
-              </svg>
-              <p>{{ stateText(s.ball) }}</p>
-              @if (s.wish) {
-                <p class="wish-text quote">{{ s.wish.text }}</p>
-                @if (s.wish.feedback.recipients) {
-                  <div class="feedback">
-                    @for (r of s.wish.feedback.reactions | keyvalue; track r.key) {
-                      <span class="chip">{{ r.key }} {{ r.value }}</span>
+      @let sheetKey =
+        s.kind === 'pad' ? 'pad:' + s.corner : s.kind === 'ball' ? 'ball:' + s.ball.id : s.kind;
+      @for (k of [sheetKey]; track k) {
+        <div
+          #sheetBackdrop
+          class="sheet-backdrop"
+          [class.clear]="s.kind === 'lights'"
+          tabindex="-1"
+          (click)="backdropClick()"
+          (keydown.escape)="closeSheet()"
+        ></div>
+        @let tall = isTallSheet(s.kind);
+        @let side = sheetSide(s.kind);
+        <div
+          #sheetEl
+          class="sheet"
+          [class.compact]="s.kind === 'lights'"
+          [class.tall]="tall"
+          [class.pop-card]="side === 'pop'"
+          paperRoll
+          [paperRollBackdrop]="sheetBackdrop"
+          [paperRollOvershoot]="tall || side === 'pop' ? 0 : 20"
+          [paperRollSide]="side"
+          role="dialog"
+        >
+          @if (!tall) {
+            <button
+              type="button"
+              class="sheet-x"
+              (click)="closeSheet()"
+              [attr.aria-label]="i18n.t('close')"
+              [title]="i18n.t('close')"
+            >
+              ✕
+            </button>
+          }
+          @switch (s.kind) {
+            @case ('ball') {
+              @if (s.kind === 'ball') {
+                <div class="pop-scroll">
+                  <svg viewBox="-40 -40 80 80" class="sheet-ball">
+                    <defs ballDefs></defs>
+                    <g
+                      ballArt
+                      [color]="s.ball.color"
+                      [pattern]="s.ball.pattern"
+                      [state]="s.ball.state"
+                    ></g>
+                  </svg>
+                  <p>{{ stateText(s.ball) }}</p>
+                  @if (s.wish) {
+                    <p class="wish-text quote">{{ s.wish.text }}</p>
+                    @if (s.wish.feedback.recipients) {
+                      <div class="feedback">
+                        @for (r of s.wish.feedback.reactions | keyvalue; track r.key) {
+                          <span class="chip">{{ r.key }} {{ r.value }}</span>
+                        }
+                      </div>
+                      @for (reply of s.wish.feedback.replies; track $index) {
+                        <blockquote>💌 {{ reply }}</blockquote>
+                      }
                     }
-                  </div>
-                  @for (reply of s.wish.feedback.replies; track $index) {
-                    <blockquote>💌 {{ reply }}</blockquote>
                   }
-                }
-              }
-            }
-          }
-          @case ('star') {
-            <div class="sheet-emoji">{{ tree()?.level === 10 ? '🌟' : '⭐' }}</div>
-            <p>{{ tree()?.level === 10 ? i18n.t('starOn') : i18n.t('starOff') }}</p>
-          }
-          @case ('pad') {
-            @if (s.kind === 'pad') {
-              <div class="sheet-emoji">
-                @if (s.item && shop.image(s.item); as src) {
-                  <img class="sheet-figure" [src]="src" alt="" />
-                } @else {
-                  {{ s.item ? shop.icon(s.item) : '✨' }}
-                }
-              </div>
-              <h2>{{ cornerName(s.corner) }}</h2>
-              @if (s.item && !padReplacing()) {
-                <p class="muted">
-                  <b>{{ shop.name(s.item) }}.</b> {{ i18n.t('padTaken') }}
-                </p>
-                <button class="btn btn-primary wide" (click)="padReplacing.set(true)">
-                  {{ i18n.t('padReplace') }}
-                </button>
-                <button
-                  class="btn btn-secondary wide"
-                  [disabled]="shop.busy()"
-                  (click)="padRemove(s.item, s.pad)"
-                >
-                  {{ i18n.t('padRemove') }}
-                </button>
-              } @else if (shop.spare().length) {
-                <p class="muted">{{ i18n.t('padFree') }}</p>
-                @for (f of shop.spare(); track f.key) {
-                  <button
-                    class="btn btn-secondary wide pad-pick"
-                    [disabled]="shop.busy()"
-                    (click)="padPick(s.pad, f.key, !!s.item)"
-                  >
-                    @if (shop.image(f.key); as src) {
-                      <img class="pick-figure" [src]="src" alt="" />
-                    } @else {
-                      {{ shop.icon(f.key) }}
-                    }
-                    {{ shop.name(f.key) }}
-                    @if (shop.spareCount(f) > 1) {
-                      ×{{ shop.spareCount(f) }}
-                    }
-                    — {{ i18n.t(s.item ? 'padPutHere' : 'padTry') }}
-                  </button>
-                }
-                @if (padReplacing()) {
-                  <button class="btn btn-ghost wide" (click)="padReplacing.set(false)">
-                    {{ i18n.t('padBack') }}
-                  </button>
-                }
-              } @else {
-                <p class="muted">{{ i18n.t('padFreeEmpty') }}</p>
-                <button class="btn btn-primary wide" (click)="openShop()">
-                  🛍 {{ i18n.t('toShop') }}
-                </button>
-              }
-            }
-          }
-          @case ('snow') {
-            <div class="sheet-emoji">🌨</div>
-            <h2>{{ i18n.t('snowfall') }}</h2>
-            <div class="snow-modes">
-              @for (m of snowModes; track m.key; let i = $index) {
-                <button
-                  class="snow-mode"
-                  [class.selected]="shownSnow() === i"
-                  [class.locked]="!isUnlocked(i)"
-                  (click)="pickSnow(i)"
-                >
-                  <span class="snow-icon">{{ m.icon }}</span>
-                  <span>{{ i18n.dict.snowModes[m.key] }}</span>
-                  @if (!isUnlocked(i)) {
-                    <small>🔒 {{ snowPriceText(i) }}</small>
-                  }
-                </button>
-              }
-            </div>
-            @if (lockedSnow(); as locked) {
-              <p class="small muted">{{ i18n.t('snowLocked').replace('%s', '' + locked.price) }}</p>
-              <button
-                class="btn btn-primary wide"
-                [disabled]="shop.busy() || locked.lack > 0"
-                (click)="buySnow(locked.index)"
-              >
-                {{ i18n.t('buyBtnFull').replace('%s', '' + locked.price) }}
-              </button>
-              @if (locked.lack > 0) {
-                <p class="small lack">{{ i18n.t('notEnough').replace('%s', '' + locked.lack) }}</p>
-              }
-            }
-          }
-          @case ('daytime') {
-            <div class="sheet-emoji">{{ phaseIcons[daytime.phase()] }}</div>
-            <h2>{{ i18n.t('daytime') }}</h2>
-            <div class="snow-modes daytime-modes">
-              @for (m of daytimeModes; track m) {
-                <button
-                  class="snow-mode"
-                  [class.selected]="daytime.mode() === m"
-                  (click)="daytime.set(m)"
-                >
-                  <span class="snow-icon">{{ phaseIcons[m] }}</span>
-                  <span>{{ i18n.dict.daytimeModes[m] }}</span>
-                </button>
-              }
-            </div>
-            <p class="small muted">
-              @if (daytime.mode() === 'auto') {
-                {{ i18n.t('daytimeNow').replace('%s', daytime.clock()) }}
-                {{ sunText() }}
-              } @else {
-                {{ i18n.t('daytimeFixed') }}
-              }
-            </p>
-            @if (daytime.mode() === 'auto') {
-              <!-- Where the sun is counted for: the timezone's city, or a place picked here -->
-              <div class="place-row">
-                <span>
-                  📍 <b>{{ placeName() }}</b> · {{ daytime.placeTimezone() }}
-                  <small class="muted">{{ i18n.dict.placeSources[daytime.place().source] }}</small>
-                </span>
-                @if (!placeOpen()) {
-                  <button class="btn btn-ghost" (click)="placeOpen.set(true)">
-                    {{ i18n.t('placeChange') }}
-                  </button>
-                }
-              </div>
-              @if (pendingPlace(); as p) {
-                <div class="place-pick note place-ask">
-                  <p class="small">
-                    {{
-                      i18n
-                        .t('placeAsk')
-                        .replace('%c', placeTitle(p.place))
-                        .replace('%n', p.timezone)
-                        .replace('%o', store.me()?.timezone ?? '')
-                    }}
-                  </p>
-                  <button class="btn btn-primary wide" (click)="answerPlace(true)">
-                    {{ i18n.t('placeAskYes').replace('%n', p.timezone) }}
-                  </button>
-                  <button class="btn btn-ghost wide" (click)="answerPlace(false)">
-                    {{ i18n.t('placeAskNo').replace('%o', store.me()?.timezone ?? '') }}
-                  </button>
                 </div>
-              } @else if (placeOpen()) {
-                <div class="place-pick">
-                  <input
-                    class="textarea place-input"
-                    type="search"
-                    autocomplete="off"
-                    [placeholder]="i18n.t('placeSearch')"
-                    (input)="searchCity($any($event.target).value)"
-                  />
-                  @for (c of cityHits(); track c.en) {
-                    <button class="btn btn-secondary wide" (click)="pickCity(c)">
-                      {{ lang === 'ru' ? c.ru : c.en }}
-                    </button>
+              }
+            }
+            @case ('star') {
+              <div class="sheet-emoji">{{ tree()?.level === 10 ? '🌟' : '⭐' }}</div>
+              <p>{{ tree()?.level === 10 ? i18n.t('starOn') : i18n.t('starOff') }}</p>
+            }
+            @case ('pad') {
+              @if (s.kind === 'pad') {
+                <div class="sheet-emoji">
+                  @if (s.item && shop.image(s.item); as src) {
+                    <img class="sheet-figure" [src]="src" alt="" />
+                  } @else {
+                    {{ s.item ? shop.icon(s.item) : '✨' }}
                   }
-                  @if (cityQuery() && !cityHits().length) {
-                    <p class="small muted">{{ i18n.t('placeNotFound') }}</p>
-                  }
+                </div>
+                <h2>{{ cornerName(s.corner) }}</h2>
+                @if (s.item && !padReplacing()) {
+                  <p class="muted">
+                    <b>{{ shop.name(s.item) }}.</b> {{ i18n.t('padTaken') }}
+                  </p>
+                  <button class="btn btn-primary wide" (click)="padReplacing.set(true)">
+                    {{ i18n.t('padReplace') }}
+                  </button>
                   <button
                     class="btn btn-secondary wide"
-                    [disabled]="locating()"
-                    (click)="geolocate()"
+                    [disabled]="shop.busy()"
+                    (click)="padRemove(s.item, s.pad)"
                   >
-                    🛰 {{ i18n.t(locating() ? 'placeLocating' : 'placeGeo') }}
+                    {{ i18n.t('padRemove') }}
                   </button>
-                  @if (geoError(); as err) {
-                    <p class="small lack">{{ i18n.dict.placeGeoErrors[err] }}</p>
-                  }
-                  @if (daytime.place().source === 'city' || daytime.place().source === 'geo') {
-                    <button class="btn btn-ghost wide" (click)="resetPlace()">
-                      {{ i18n.t('placeReset') }}
+                } @else if (shop.spare().length) {
+                  <p class="muted">{{ i18n.t('padFree') }}</p>
+                  @for (f of shop.spare(); track f.key) {
+                    <button
+                      class="btn btn-secondary wide pad-pick"
+                      [disabled]="shop.busy()"
+                      (click)="padPick(s.pad, f.key, !!s.item)"
+                    >
+                      @if (shop.image(f.key); as src) {
+                        <img class="pick-figure" [src]="src" alt="" />
+                      } @else {
+                        {{ shop.icon(f.key) }}
+                      }
+                      {{ shop.name(f.key) }}
+                      @if (shop.spareCount(f) > 1) {
+                        ×{{ shop.spareCount(f) }}
+                      }
+                      — {{ i18n.t(s.item ? 'padPutHere' : 'padTry') }}
                     </button>
                   }
-                  <p class="small muted">🔒 {{ i18n.t('placePrivate') }}</p>
+                  @if (padReplacing()) {
+                    <button class="btn btn-ghost wide" (click)="padReplacing.set(false)">
+                      {{ i18n.t('padBack') }}
+                    </button>
+                  }
+                } @else {
+                  <p class="muted">{{ i18n.t('padFreeEmpty') }}</p>
+                  <button class="btn btn-primary wide" (click)="openShop()">
+                    🛍 {{ i18n.t('toShop') }}
+                  </button>
+                }
+              }
+            }
+            @case ('snow') {
+              <div class="sheet-emoji">🌨</div>
+              <h2>{{ i18n.t('snowfall') }}</h2>
+              <div class="snow-modes">
+                @for (m of snowModes; track m.key; let i = $index) {
+                  <button
+                    class="snow-mode"
+                    [class.selected]="shownSnow() === i"
+                    [class.locked]="!isUnlocked(i)"
+                    (click)="pickSnow(i)"
+                  >
+                    <span class="snow-icon">{{ m.icon }}</span>
+                    <span>{{ i18n.dict.snowModes[m.key] }}</span>
+                    @if (!isUnlocked(i)) {
+                      <small>🔒 {{ snowPriceText(i) }}</small>
+                    }
+                  </button>
+                }
+              </div>
+              @if (lockedSnow(); as locked) {
+                <p class="small muted">
+                  {{ i18n.t('snowLocked').replace('%s', '' + locked.price) }}
+                </p>
+                <button
+                  class="btn btn-primary wide"
+                  [disabled]="shop.busy() || locked.lack > 0"
+                  (click)="buySnow(locked.index)"
+                >
+                  {{ i18n.t('buyBtnFull').replace('%s', '' + locked.price) }}
+                </button>
+                @if (locked.lack > 0) {
+                  <p class="small lack">
+                    {{ i18n.t('notEnough').replace('%s', '' + locked.lack) }}
+                  </p>
+                }
+              }
+            }
+            @case ('daytime') {
+              <div class="sheet-emoji">{{ phaseIcons[daytime.phase()] }}</div>
+              <h2>{{ i18n.t('daytime') }}</h2>
+              <div class="snow-modes daytime-modes">
+                @for (m of daytimeModes; track m) {
+                  <button
+                    class="snow-mode"
+                    [class.selected]="daytime.mode() === m"
+                    (click)="daytime.set(m)"
+                  >
+                    <span class="snow-icon">{{ phaseIcons[m] }}</span>
+                    <span>{{ i18n.dict.daytimeModes[m] }}</span>
+                  </button>
+                }
+              </div>
+              <p class="small muted">
+                @if (daytime.mode() === 'auto') {
+                  {{ i18n.t('daytimeNow').replace('%s', daytime.clock()) }}
+                  {{ sunText() }}
+                } @else {
+                  {{ i18n.t('daytimeFixed') }}
+                }
+              </p>
+              @if (daytime.mode() === 'auto') {
+                <!-- Where the sun is counted for: the timezone's city, or a place picked here -->
+                <div class="place-row">
+                  <span>
+                    📍 <b>{{ placeName() }}</b> · {{ daytime.placeTimezone() }}
+                    <small class="muted">{{
+                      i18n.dict.placeSources[daytime.place().source]
+                    }}</small>
+                  </span>
+                  @if (!placeOpen()) {
+                    <button class="btn btn-ghost" (click)="placeOpen.set(true)">
+                      {{ i18n.t('placeChange') }}
+                    </button>
+                  }
+                </div>
+                @if (pendingPlace(); as p) {
+                  <div class="place-pick note place-ask">
+                    <p class="small">
+                      {{
+                        i18n
+                          .t('placeAsk')
+                          .replace('%c', placeTitle(p.place))
+                          .replace('%n', p.timezone)
+                          .replace('%o', store.me()?.timezone ?? '')
+                      }}
+                    </p>
+                    <button class="btn btn-primary wide" (click)="answerPlace(true)">
+                      {{ i18n.t('placeAskYes').replace('%n', p.timezone) }}
+                    </button>
+                    <button class="btn btn-ghost wide" (click)="answerPlace(false)">
+                      {{ i18n.t('placeAskNo').replace('%o', store.me()?.timezone ?? '') }}
+                    </button>
+                  </div>
+                } @else if (placeOpen()) {
+                  <div class="place-pick">
+                    <input
+                      class="textarea place-input"
+                      type="search"
+                      autocomplete="off"
+                      [placeholder]="i18n.t('placeSearch')"
+                      (input)="searchCity($any($event.target).value)"
+                    />
+                    @for (c of cityHits(); track c.en) {
+                      <button class="btn btn-secondary wide" (click)="pickCity(c)">
+                        {{ lang === 'ru' ? c.ru : c.en }}
+                      </button>
+                    }
+                    @if (cityQuery() && !cityHits().length) {
+                      <p class="small muted">{{ i18n.t('placeNotFound') }}</p>
+                    }
+                    <button
+                      class="btn btn-secondary wide"
+                      [disabled]="locating()"
+                      (click)="geolocate()"
+                    >
+                      🛰 {{ i18n.t(locating() ? 'placeLocating' : 'placeGeo') }}
+                    </button>
+                    @if (geoError(); as err) {
+                      <p class="small lack">{{ i18n.dict.placeGeoErrors[err] }}</p>
+                    }
+                    @if (daytime.place().source === 'city' || daytime.place().source === 'geo') {
+                      <button class="btn btn-ghost wide" (click)="resetPlace()">
+                        {{ i18n.t('placeReset') }}
+                      </button>
+                    }
+                    <p class="small muted">🔒 {{ i18n.t('placePrivate') }}</p>
+                  </div>
+                }
+              }
+            }
+            @case ('lights') {
+              <h3 class="compact-title">🏠 {{ i18n.t('cabinLights') }}</h3>
+              <div class="skin-strip">
+                <button
+                  class="snow-mode"
+                  [class.selected]="!shownLights()"
+                  (click)="pickLights(null)"
+                >
+                  <span class="snow-icon">🌑</span>
+                  <span>{{ i18n.dict.lightSkins['none'] }}</span>
+                </button>
+                @for (l of lightSkins; track l) {
+                  <button
+                    class="snow-mode"
+                    [class.selected]="shownLights() === l"
+                    [class.locked]="!ownsLights(l)"
+                    (click)="pickLights(l)"
+                  >
+                    <span class="snow-icon">{{ lightIcons[l] }}</span>
+                    <span>{{ i18n.dict.lightSkins[l] }}</span>
+                    @if (!ownsLights(l)) {
+                      <small>🔒 {{ lightsPrice(l) }}</small>
+                    }
+                  </button>
+                }
+              </div>
+              @if (lockedLights(); as locked) {
+                <div class="buy-row">
+                  <span class="small muted">{{
+                    i18n.t('lightsLocked').replace('%s', '' + locked.price)
+                  }}</span>
+                  <button
+                    class="btn btn-primary"
+                    [disabled]="shop.busy() || locked.lack > 0"
+                    (click)="buyLights(locked.key)"
+                  >
+                    {{
+                      locked.lack > 0
+                        ? i18n.t('notEnough').replace('%s', '' + locked.lack)
+                        : i18n.t('buyBtnFull').replace('%s', '' + locked.price)
+                    }}
+                  </button>
                 </div>
               }
             }
-          }
-          @case ('lights') {
-            <h3 class="compact-title">🏠 {{ i18n.t('cabinLights') }}</h3>
-            <div class="skin-strip">
-              <button
-                class="snow-mode"
-                [class.selected]="!shownLights()"
-                (click)="pickLights(null)"
-              >
-                <span class="snow-icon">🌑</span>
-                <span>{{ i18n.dict.lightSkins['none'] }}</span>
+            @case ('wallet') {
+              <div class="sheet-emoji">🍊</div>
+              <h2>{{ i18n.t('mandarins') }}: {{ tree()?.mandarins }}</h2>
+              <button class="btn btn-primary wide" (click)="openShop()">
+                {{ i18n.t('shopOpen') }}
               </button>
-              @for (l of lightSkins; track l) {
-                <button
-                  class="snow-mode"
-                  [class.selected]="shownLights() === l"
-                  [class.locked]="!ownsLights(l)"
-                  (click)="pickLights(l)"
-                >
-                  <span class="snow-icon">{{ lightIcons[l] }}</span>
-                  <span>{{ i18n.dict.lightSkins[l] }}</span>
-                  @if (!ownsLights(l)) {
-                    <small>🔒 {{ lightsPrice(l) }}</small>
-                  }
-                </button>
-              }
-            </div>
-            @if (lockedLights(); as locked) {
-              <div class="buy-row">
-                <span class="small muted">{{
-                  i18n.t('lightsLocked').replace('%s', '' + locked.price)
-                }}</span>
-                <button
-                  class="btn btn-primary"
-                  [disabled]="shop.busy() || locked.lack > 0"
-                  (click)="buyLights(locked.key)"
-                >
-                  {{
-                    locked.lack > 0
-                      ? i18n.t('notEnough').replace('%s', '' + locked.lack)
-                      : i18n.t('buyBtnFull').replace('%s', '' + locked.price)
-                  }}
-                </button>
-              </div>
-            }
-          }
-          @case ('shop') {
-            <!-- A lazy chunk: the shop is not in the first download -->
-            @defer (on immediate) {
-              <shop-sheet
-                [canPlace]="!scene3d()?.is2d()"
-                (changed)="load()"
-                (placeFigure)="startPlacing($event)"
-              />
-            }
-          }
-          @case ('wallet') {
-            <div class="sheet-emoji">🍊</div>
-            <h2>{{ i18n.t('mandarins') }}: {{ tree()?.mandarins }}</h2>
-            <button class="btn btn-primary wide" (click)="openShop()">
-              {{ i18n.t('shopOpen') }}
-            </button>
-            <h3>{{ i18n.t('howToEarn') }}</h3>
-            <ul class="earn">
-              @for (r of rewards(); track r.reason) {
-                <li>
-                  <span>{{ reasonText(r.reason) }}</span
-                  ><b>+{{ r.amount }} 🍊</b>
-                </li>
-              }
-            </ul>
-            @if (s.kind === 'wallet' && s.history?.length) {
-              <h3>{{ i18n.t('history') }}</h3>
+              <h3>{{ i18n.t('howToEarn') }}</h3>
               <ul class="earn">
-                @for (tx of s.history; track $index) {
+                @for (r of rewards(); track r.reason) {
                   <li>
-                    <span>{{ reasonText(tx.reason) }}</span
-                    ><b [class.neg]="tx.amount < 0">{{ signed(tx.amount) }}</b>
+                    <span>{{ reasonText(r.reason) }}</span
+                    ><b>+{{ r.amount }} 🍊</b>
                   </li>
                 }
               </ul>
+              @if (s.kind === 'wallet' && s.history?.length) {
+                <h3>{{ i18n.t('history') }}</h3>
+                <ul class="earn">
+                  @for (tx of s.history; track $index) {
+                    <li>
+                      <span>{{ reasonText(tx.reason) }}</span
+                      ><b [class.neg]="tx.amount < 0">{{ signed(tx.amount) }}</b>
+                    </li>
+                  }
+                </ul>
+              }
             }
           }
+        </div>
+        @if (tall) {
+          <button
+            class="theme-toggle icon-btn pin-tag sheet-close-pin"
+            [class.closing]="sheetClosing()"
+            (click)="closeSheet()"
+            [attr.aria-label]="i18n.t('close')"
+            [title]="i18n.t('close')"
+          >
+            ✕
+          </button>
         }
-        <button class="btn btn-secondary wide" (click)="closeSheet()">{{ i18n.t('close') }}</button>
+      }
+    }
+
+    @if (shopMounted()) {
+      @let activeShop = shopOpen();
+      @let dormantShop = !activeShop && !shopWarming();
+      <div
+        #shopBackdrop
+        class="sheet-backdrop"
+        [class.sheet-dormant]="!activeShop"
+        tabindex="-1"
+        (click)="shopBackdropClick()"
+        (keydown.escape)="closeShop()"
+      ></div>
+      <div
+        #shopEl
+        class="sheet"
+        [class.tall]="activeShop || shopWarming()"
+        [class.sheet-dormant]="dormantShop"
+        [class.sheet-warming]="shopWarming()"
+        role="dialog"
+      >
+        @defer (on immediate) {
+          <shop-sheet
+            [canPlace]="!scene3d()?.is2d()"
+            (changed)="load()"
+            (placeFigure)="startPlacing($event)"
+          />
+        }
       </div>
+      @if (activeShop) {
+        <button
+          class="theme-toggle icon-btn pin-tag sheet-close-pin"
+          [class.closing]="shopClosing()"
+          (click)="closeShop()"
+          [attr.aria-label]="i18n.t('close')"
+          [title]="i18n.t('close')"
+        >
+          ✕
+        </button>
+      }
     }
   `,
 })
@@ -493,9 +586,26 @@ export class TreePanel {
   protected readonly newHung = signal<string[]>([]);
   protected readonly newLit = signal<string[]>([]);
   protected readonly sheet = signal<Sheet>(null);
+  protected readonly sheetClosing = signal(false);
+  private readonly sheetEl = viewChild<ElementRef<HTMLElement>>('sheetEl');
+  private readonly sheetBackdrop = viewChild<ElementRef<HTMLElement>>('sheetBackdrop');
   /** Development only: the server allows the debug panel (admins with DEBUG_TOOLS=1) */
   protected readonly debugTools = computed(() => !!this.store.me()?.debug);
   private readonly sceneSwitch = inject(SceneSwitch);
+  protected readonly pageRoll = inject(PageRoll);
+  private readonly handmade = inject(Handmade);
+  protected readonly sheets = inject(SheetPages);
+  protected readonly mascot = inject(Mascot);
+  protected readonly onHome = signal(true);
+  protected readonly shopMounted = signal(false);
+  protected readonly shopOpen = signal(false);
+  protected readonly shopClosing = signal(false);
+  protected readonly shopWarming = signal(false);
+  private readonly shopEl = viewChild<ElementRef<HTMLElement>>('shopEl');
+  private readonly shopBackdrop = viewChild<ElementRef<HTMLElement>>('shopBackdrop');
+  private shopOpenedAt = 0;
+  private shopDormantRelease?: () => void;
+  private shopSeq = 0;
   /** Debug: 3D / 2D / no scene; `?scene=` works for everybody, the stored choice only for admins */
   protected readonly sceneMode = computed(() => {
     const mode = this.sceneSwitch.mode();
@@ -704,6 +814,63 @@ export class TreePanel {
   constructor() {
     this.load();
     this.shop.load();
+    const destroyRef = inject(DestroyRef);
+    destroyRef.onDestroy(() => this.shopDormantRelease?.());
+    this.router.events
+      .pipe(
+        filter((e): e is NavigationEnd => e instanceof NavigationEnd),
+        takeUntilDestroyed(destroyRef),
+      )
+      .subscribe((e) => {
+        const atHome = e.urlAfterRedirects.split(/[?#]/)[0] === '/';
+        const wasHome = this.onHome();
+        this.onHome.set(atHome);
+        if (atHome && !wasHome) void this.load();
+      });
+    this.warmUpShop(destroyRef);
+  }
+
+  /** Prefetches the shop chunk, thumbnails, and mounts a dormant ShopSheet in idle time */
+  private warmUpShop(destroyRef: DestroyRef): void {
+    let cancelled = false;
+    let timerId = 0;
+    let idleId = 0;
+    const run = () => {
+      if (cancelled) return;
+      void import('./shop-sheet');
+      this.shop.preloadImages();
+      if (this.shopMounted()) return;
+      this.shopWarming.set(true);
+      this.shopMounted.set(true);
+      const finishWarm = (tries = 0) => {
+        if (cancelled || this.shopOpen()) {
+          this.shopWarming.set(false);
+          return;
+        }
+        const el = this.shopEl()?.nativeElement;
+        if (el && el.querySelector('shop-sheet') && el.offsetHeight > 80) {
+          this.handmade.flush();
+          // Give lazy tabs a brief moment to draw SVGs during warmup before parking dormant
+          if (tries >= 5 || el.querySelectorAll('.shop-card').length >= 1) {
+            el.style.visibility = 'hidden';
+            this.shopDormantRelease ??= this.handmade.pause(el);
+            this.shopWarming.set(false);
+            return;
+          }
+        }
+        if (tries < 20) timerId = window.setTimeout(() => finishWarm(tries + 1), 80);
+        else this.shopWarming.set(false);
+      };
+      timerId = window.setTimeout(() => finishWarm(), 80);
+    };
+    if (typeof requestIdleCallback === 'function')
+      idleId = requestIdleCallback(run, { timeout: 2500 });
+    else timerId = window.setTimeout(run, 900);
+    destroyRef.onDestroy(() => {
+      cancelled = true;
+      if (idleId && typeof cancelIdleCallback === 'function') cancelIdleCallback(idleId);
+      clearTimeout(timerId);
+    });
   }
 
   async load(): Promise<void> {
@@ -765,24 +932,65 @@ export class TreePanel {
   /** When the current sheet was opened (see backdropClick) */
   private sheetOpenedAt = 0;
 
+  protected isTallSheet(kind: NonNullable<Sheet>['kind']): boolean {
+    return kind === 'wallet';
+  }
+
+  protected sheetSide(kind: NonNullable<Sheet>['kind']): RollSide {
+    if (this.isTallSheet(kind)) return 'top';
+    if (kind === 'lights' || kind === 'snow' || kind === 'daytime') return 'bottom';
+    return 'pop';
+  }
+
   /**
    * A tap on the scene opens a sheet on pointerup; the browser then sends the `click` of
    * the same tap, and it lands on the backdrop that has just appeared under the finger:
-   * the sheet (the cabin lights) closed at once. That click is not the user's.
+   * the sheet (e.g. cabin lights or star) closed at once. That click is not the user's.
    */
-  private openSheet(sheet: NonNullable<Sheet>): void {
+  private sheetSeq = 0;
+
+  protected async openSheet(sheet: NonNullable<Sheet>): Promise<void> {
+    const cur = this.sheet();
+    if (
+      cur &&
+      cur.kind === sheet.kind &&
+      (sheet.kind !== 'pad' || (cur.kind === 'pad' && cur.corner === sheet.corner)) &&
+      (sheet.kind !== 'ball' || (cur.kind === 'ball' && cur.ball.id === sheet.ball.id))
+    ) {
+      return;
+    }
+    const seq = ++this.sheetSeq;
+    if (this.shopOpen()) await this.closeShop();
+    if (cur) await this.closeSheet();
+    if (seq !== this.sheetSeq || this.sheet()) return;
+    this.sheetClosing.set(false);
     this.sheetOpenedAt = performance.now();
     this.sheet.set(sheet);
   }
 
   protected backdropClick(): void {
     if (performance.now() - this.sheetOpenedAt < 450) return;
-    this.closeSheet();
+    void this.closeSheet();
   }
 
-  closeSheet(): void {
-    if (this.sheet()?.kind === 'lights') this.scene3d()?.clearFocus();
-    this.sheet.set(null);
+  async closeSheet(): Promise<void> {
+    const s = this.sheet();
+    if (!s || this.sheetClosing()) return;
+    this.sheetClosing.set(true);
+    try {
+      const side = this.sheetSide(s.kind);
+      const ov = this.isTallSheet(s.kind) || side === 'pop' ? 0 : 20;
+      await this.pageRoll.closeElement(
+        this.sheetEl()?.nativeElement,
+        this.sheetBackdrop()?.nativeElement,
+        ov,
+        side,
+      );
+      if (this.sheet()?.kind === 'lights') this.scene3d()?.clearFocus();
+      this.sheet.set(null);
+    } finally {
+      this.sheetClosing.set(false);
+    }
   }
 
   private lack(price: number): number {
@@ -860,9 +1068,54 @@ export class TreePanel {
     this.load();
   }
 
-  openShop(): void {
+  async openShop(): Promise<void> {
     this.tg.haptic('light');
-    this.openSheet({ kind: 'shop' });
+    if (this.shopOpen() || this.shopClosing()) return;
+    const seq = ++this.shopSeq;
+    if (this.sheet()) await this.closeSheet();
+    if (seq !== this.shopSeq || this.shopOpen()) return;
+    this.shopWarming.set(false);
+    this.shopMounted.set(true);
+    this.shopDormantRelease?.();
+    this.shopDormantRelease = undefined;
+    this.shopOpenedAt = performance.now();
+    this.shopOpen.set(true);
+    void this.shop.load();
+
+    for (let i = 0; i < 6 && !this.shopEl()?.nativeElement; i++) {
+      await new Promise((res) => setTimeout(res, 0));
+      if (seq !== this.shopSeq || !this.shopOpen()) return;
+    }
+    const el = this.shopEl()?.nativeElement;
+    const backdrop = this.shopBackdrop()?.nativeElement;
+    if (!el || seq !== this.shopSeq || !this.shopOpen()) return;
+
+    el.scrollTop = 0;
+    this.handmade.flush();
+    this.pageRoll.openElement(el, backdrop, 0, 'top');
+  }
+
+  protected shopBackdropClick(): void {
+    if (performance.now() - this.shopOpenedAt < 450) return;
+    void this.closeShop();
+  }
+
+  async closeShop(): Promise<void> {
+    if (!this.shopOpen() || this.shopClosing()) return;
+    this.shopSeq++;
+    this.shopClosing.set(true);
+    try {
+      const el = this.shopEl()?.nativeElement;
+      const backdrop = this.shopBackdrop()?.nativeElement;
+      await this.pageRoll.closeElement(el, backdrop, 0, 'top');
+      if (el) {
+        el.style.visibility = 'hidden';
+        this.shopDormantRelease ??= this.handmade.pause(el);
+      }
+      this.shopOpen.set(false);
+    } finally {
+      this.shopClosing.set(false);
+    }
   }
 
   /** From the shop: close it and let the user pick a yard place for the figure */
@@ -872,7 +1125,7 @@ export class TreePanel {
     this.preview.set(null);
     this.cornerFocused.set(false);
     this.decorMode.set(true);
-    this.sheet.set(null);
+    void this.closeShop();
   }
 
   /** From a corner back to the view of the whole yard (the decorate mode stays on) */
@@ -932,14 +1185,14 @@ export class TreePanel {
     if (occupied) return this.padPlace(pad, item);
     this.tg.haptic('light');
     this.preview.set({ item, pad });
-    this.sheet.set(null);
+    void this.closeSheet();
   }
 
   async padPlace(pad: number, item: string): Promise<void> {
     if (!(await this.shop.place(item, pad))) return;
     await this.load();
     this.store.showToast(this.i18n.t('placedToast'));
-    this.leavePad();
+    void this.leavePad();
   }
 
   /** Takes off the copy of the figure standing on this place */
@@ -947,11 +1200,11 @@ export class TreePanel {
     if (!(await this.shop.place(item, null, pad))) return;
     await this.load();
     this.store.showToast(this.i18n.t('removedToast'));
-    this.leavePad();
+    void this.leavePad();
   }
 
-  private leavePad(): void {
-    this.sheet.set(null);
+  private async leavePad(): Promise<void> {
+    await this.closeSheet();
     if (!this.decorMode()) this.scene3d()?.clearFocus();
   }
 
@@ -961,9 +1214,10 @@ export class TreePanel {
 
   async openWallet(): Promise<void> {
     this.tg.haptic('light');
-    this.openSheet({ kind: 'wallet' });
+    const req = this.api.mandarins();
+    await this.openSheet({ kind: 'wallet' });
     try {
-      const { history } = await this.api.mandarins();
+      const { history } = await req;
       if (this.sheet()?.kind === 'wallet') this.sheet.set({ kind: 'wallet', history });
     } catch {}
   }

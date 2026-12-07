@@ -204,6 +204,10 @@ export const en: Dict = {
   // Install (PWA / Telegram shortcut)
   installTitle: 'On your home screen',
   installBtn: 'Install',
+  installBrowserBtn: 'Open & install',
+  installBrowserHint:
+    'I will open this in your browser signed in, so you can install it to your home screen.',
+  installManualHint: 'Open your browser menu (⋮ or Share) and choose “Add to Home screen”.',
   notNow: 'Not now',
   installDone: 'Got it',
   iosPushWhy: 'On iPhone the gift notification comes only if Santa is on the Home Screen.',
@@ -277,6 +281,18 @@ export const en: Dict = {
     done: 'Done',
     tapHint: 'tap the bubble for another tip, tap me for another character',
     chooseHint: 'tap me to choose who I should be',
+    rulesLaterHint:
+      'If you want to read them later, “How to play?” is always right under “Write a greeting” on the home screen.',
+    readNow: '📜 Read rules',
+    readLater: 'Got it, read later',
+    hideGuide: 'Hide',
+    showGuide: 'Santa guide',
+    guideHint: 'Floats over the screen to share tips and news',
+    guideShown: 'Shown',
+    guideHidden: 'Hidden',
+    guideHiddenToast: 'Guide hidden — bring them back in Settings ⚙️',
+    changeLook: 'Look',
+    moreTip: 'Next tip',
   },
   // Navigation
   navHome: 'Home',
@@ -494,4 +510,49 @@ export const en: Dict = {
   seenNow: 'now',
   seenMinutes: '%s min ago',
   seenHours: '%s h ago',
+  seo: {
+    home: {
+      title: 'Secret Santa — New Year tree & midnight countdown',
+      description:
+        'Decorate your New Year tree, send anonymous greetings worldwide, and open your gift right at 00:00 in your time zone.',
+    },
+    new: {
+      title: 'New greeting — Secret Santa',
+      description:
+        'Write a warm anonymous New Year greeting for a stranger and hang a new ornament on your tree.',
+    },
+    wishes: {
+      title: 'My greetings — Secret Santa',
+      description:
+        'Track sent New Year greetings, midnight delivery status, reactions, and anonymous replies.',
+    },
+    inbox: {
+      title: 'Incoming gift — Secret Santa',
+      description:
+        'Open your midnight gift box of anonymous greetings and send back a reaction or reply.',
+    },
+    login: {
+      title: 'Sign in — Secret Santa around the world',
+      description:
+        'Sign in with Telegram, Google, or email to join the worldwide New Year greeting exchange.',
+    },
+    register: {
+      title: 'Time zone — Secret Santa',
+      description:
+        'Pick your time zone to receive your anonymous New Year greeting right at 00:00.',
+    },
+    rules: {
+      title: 'How to play — Secret Santa',
+      description:
+        'How worldwide Secret Santa works: greetings, tree ornaments, mandarins, and yard decor.',
+    },
+    settings: {
+      title: 'Settings — Secret Santa',
+      description: 'Manage linked accounts, gift notifications, time zone, and active sessions.',
+    },
+    deleted: {
+      title: 'Account deleted — Secret Santa',
+      description: 'This account has been deleted or awaits restoration.',
+    },
+  },
 };

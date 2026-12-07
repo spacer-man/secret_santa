@@ -36,23 +36,26 @@ type Kind =
 
 /** What is drawn where. Colours come from CSS (`--hm`, see styles.scss) */
 const RULES: [selector: string, kind: Kind][] = [
-  ['.festive, .gift-card, .letter-stamp', 'stamp'],
+  [
+    '.festive, .gift-card, .letter-stamp, .mascot-modal, .mascot-toast-card, .sheet.pop-card',
+    'stamp',
+  ],
   // Filled buttons and marks: pencil hatching
-  ['.btn-primary, .card-btn.price, .card-btn.primary, .shop-tab-mark, .toast', 'ink-block'],
+  ['.btn-primary, .card-btn.price, .card-btn.primary, .toast', 'ink-block'],
   // Dashed-looking secondary actions: one light line
   ['.btn-ghost', 'light'],
   // Quiet buttons of the shop (cancel, remove): a pale hatching, softer than the price
   ['.card-btn.quiet', 'chip'],
   // Framed things: buttons, options to choose from, cards
   [
-    '.btn-secondary, .shop-card, .card-btn, .snow-mode, .reaction, .pattern-btn, .shop-set, .theme-toggle, .mascot-opt, .choice',
+    '.btn-secondary, .shop-card, .card-btn, .snow-mode, .reaction, .pattern-btn, .shop-set, .theme-toggle:not(.pin-tag), .mascot-opt, .choice',
     'card',
   ],
   ['.page', 'sheet-frame'],
   ['.card > h2, .label, .page-title', 'title'],
   ['.number, .stats b, .tabs a.active, .step-no', 'underline'],
   ['.sheet h3, .earn li, .card.row, li.session, .steps li, .facts li', 'rule'],
-  ['.tabs, .sheet', 'top-rule'],
+  ['.tabs, .sheet:not(.pop-card):not(.tall)', 'top-rule'],
   ['.tree-card', 'picture'],
   ['.seal', 'seal'],
   ['.sheet-emoji, .card-icon, .hero-emoji, .rule-icon', 'wash'],
@@ -69,9 +72,9 @@ const RULES: [selector: string, kind: Kind][] = [
   ['.badge, .chip', 'chip'],
   // Form fields cannot hold a drawing inside: it is laid over them
   ['.select, .textarea, .input', 'field'],
-  // Buttons over the scene: paper tags stuck onto the illustration
-  ['.mandarin-chip, .decor-btn', 'tag'],
-  ['.snow-btn, .zoom button', 'tag-round'],
+  // Buttons over the scene and pinned slips: opaque paper tags
+  ['.mandarin-chip, .decor-btn, .pin-tag', 'tag'],
+  ['.snow-btn, .zoom button, .mascot-fab', 'tag-round'],
 ];
 const SELECTOR = RULES.map(([s]) => s).join(', ');
 const kindOf = (el: Element): Kind | undefined => RULES.find(([s]) => el.matches(s))?.[1];
@@ -82,8 +85,28 @@ const BARE: Kind[] = ['ink-block', 'card', 'light', 'bar-track', 'bar-fill', 'no
 /** Classes that change how an element is drawn */
 const STATES = ['selected', 'active', 'done', 'mine', 'locked'];
 
+/** Class names referenced by RULES or STATES; other class toggles never alter drawings */
+const WATCHED_CLASSES = new Set<string>([
+  ...STATES,
+  ...(SELECTOR.match(/\.[a-zA-Z0-9_-]+/g) ?? []).map((c) => c.slice(1)),
+]);
+
+function classAffectsDrawing(oldVal: string | null, el: Element): boolean {
+  const prev = new Set((oldVal ?? '').split(/\s+/).filter(Boolean));
+  const cur = el.classList;
+  for (let i = 0; i < cur.length; i++) {
+    const cls = cur[i];
+    if (!prev.has(cls) && WATCHED_CLASSES.has(cls)) return true;
+  }
+  for (const cls of prev) {
+    if (!cur.contains(cls) && WATCHED_CLASSES.has(cls)) return true;
+  }
+  return false;
+}
+
 /** What "boils": a few variants of the drawing are shown in turn, as in drawn animation */
-const BOILING = '.seal, .btn-primary, .doodle, .load-bar, .load-bar > span';
+const BOILING =
+  '.seal, .btn-primary, .doodle, .load-bar, .load-bar > span, .hero-emoji, .sheet-emoji, .mascot-fab';
 /**
  * Every boiling drawing is "free": each variant is its own layer and CSS switches them
  * (the compositor does it, not a timer). It goes on while the page is busy (the loading
@@ -92,6 +115,8 @@ const BOILING = '.seal, .btn-primary, .doodle, .load-bar, .load-bar > span';
 const FREE_BOIL = BOILING;
 const BOIL_VARIANTS = 4;
 const BOIL_FPS = 6;
+/** Mascot badge ring boils 1.5x slower than the mascot itself (460 ms * 1.5 = 690 ms). */
+const MASCOT_FAB_BOIL_MS = 690;
 
 // ====== Seeded randomness ====== //
 const hash = (n: number): number => {
@@ -145,6 +170,8 @@ interface Pen {
   jit?: number;
   /** How much the ends thin out: 0 (a marker) .. 1 (a brush) */
   taper?: number;
+  /** Radial wobble share of radius for rings (default 0.03) */
+  wobble?: number;
 }
 
 /**
@@ -220,15 +247,17 @@ function pencilPass(raw: Pt[], pen: Pen, offset: number, alpha: number): string 
     right.push(`${r1(cx - nx * hr)} ${r1(cy - ny * hr)}`);
     radius.push((hl + hr) / 2);
   }
-  // Pressure of a piece: light pieces fade, the lightest are gaps
+  // Pressure of a piece: light pieces fade, the lightest are gaps.
+  // Pieces are grouped into 4 opacity buckets so each pass emits at most 4 <path> elements.
   const pressAt = (i0: number): number =>
     0.7 * noise1(i0 * SPARSE * 0.085 + seed * 2.7) + 0.3 * noise1(i0 * SPARSE * 0.45 + seed * 6.1);
   const drawn = (i0: number): boolean => i0 >= 0 && i0 < n - 1 && pressAt(i0) >= -0.5;
-  let out = '';
+  const buckets = ['', '', '', ''];
   for (let i0 = 0; i0 < n - 1; i0 += PIECE) {
     if (!drawn(i0)) continue;
     const i1 = Math.min(n - 1, i0 + PIECE);
-    const opacity = alpha * Math.max(0.16, Math.min(1, 0.62 + 0.75 * pressAt(i0)));
+    const tone = Math.max(0.16, Math.min(1, 0.62 + 0.75 * pressAt(i0)));
+    const b = Math.min(3, Math.floor(tone * 4));
     const l = left.slice(i0, i1 + 1);
     const r = right.slice(i0, i1 + 1).reverse();
     // Where the pencil came down or lifted the end is round (a lead has no corners);
@@ -236,9 +265,13 @@ function pencilPass(raw: Pt[], pen: Pen, offset: number, alpha: number): string 
     const arc = (i: number): string => `A${r1(radius[i])} ${r1(radius[i])} 0 0 0 `;
     const end = drawn(i0 + PIECE) ? 'L' : arc(i1);
     const start = drawn(i0 - PIECE) ? '' : arc(i0) + l[0];
-    out +=
-      `<path class="hm-fill hm-pencil" opacity="${opacity.toFixed(2)}" ` +
-      `d="M${l.join('L')}${end}${r.join('L')}${start}Z"/>`;
+    buckets[b] += `M${l.join('L')}${end}${r.join('L')}${start}Z`;
+  }
+  const bucketTones = [0.24, 0.48, 0.74, 1.0];
+  let out = '';
+  for (let b = 0; b < 4; b++) {
+    if (!buckets[b]) continue;
+    out += `<path class="hm-fill hm-pencil" opacity="${(alpha * bucketTones[b]).toFixed(2)}" d="${buckets[b]}"/>`;
   }
   return out;
 }
@@ -303,13 +336,13 @@ function inkRect(w: number, h: number, amp: number, seed: number, grow = 0): str
   return blob(pts);
 }
 
-/** A watercolour blot: an ellipse with an uneven radius */
-function blot(cx: number, cy: number, rx: number, ry: number, seed: number): string {
-  const n = 14;
+/** Nearly true circle with faint hand-drawn organic contour so rings hug its edge cleanly */
+function tightCircle(cx: number, cy: number, rx: number, ry: number, seed: number): string {
+  const n = 22;
   const pts: Pt[] = [];
   for (let i = 0; i < n; i++) {
-    const a = (i / n) * Math.PI * 2 + seed;
-    const k = 1 + 0.17 * noise1(i * 0.8 + seed * 5.3);
+    const a = (i / n) * Math.PI * 2;
+    const k = 1 + 0.012 * Math.sin(3 * a + seed);
     pts.push([cx + Math.cos(a) * rx * k, cy + Math.sin(a) * ry * k]);
   }
   return blob(pts);
@@ -319,14 +352,15 @@ function blot(cx: number, cy: number, rx: number, ry: number, seed: number): str
 function ring(cx: number, cy: number, r: number, pen: Pen): string {
   const start = -2.3 + hash(pen.seed * 2.9) * 0.8;
   const turns = Math.PI * 2 * 1.07;
+  const wobble = pen.wobble ?? 0.03;
   const n = Math.max(12, Math.round(r / 1.4));
   const pts: Pt[] = [];
   for (let i = 0; i <= n; i++) {
     const a = start + (i / n) * turns;
-    const k = 1 + 0.03 * Math.sin(3 * a + pen.seed);
+    const k = 1 + wobble * Math.sin(3 * a + pen.seed);
     pts.push([cx + Math.cos(a) * r * k, cy + Math.sin(a) * r * k]);
   }
-  return ribbon(pts, { ...pen, jit: 0.5 });
+  return ribbon(pts, { ...pen, jit: pen.jit ?? 0.5 });
 }
 
 const path = (d: string, cls: string, extra = ''): string =>
@@ -360,30 +394,23 @@ interface Hatch {
   wobble?: number;
   /** The hatched area is this much bigger than the element on every side, px */
   grow?: number;
+  /** Emit per-piece `.hm-seq` paths for stroke-by-stroke redraw animation (buttons on layer 0 only) */
+  seq?: boolean;
 }
 
-/**
- * Pencil hatching of a rectangle or of an ellipse inscribed into it: parallel
- * strokes of uneven pressure; each one starts and ends a little off the edge,
- * bends slightly, and now and then the hand skips a stroke
- */
-function hatch(w0: number, h0: number, round: boolean, o: Hatch): string {
-  const grow = o.grow ?? 0;
-  const [w, h] = [w0 + grow * 2, h0 + grow * 2];
+function hatchStrokes(w: number, h: number, round: boolean, o: Hatch): [Pt, Pt, Pt][] {
   const wobble = ((o.wobble ?? 2.5) * Math.PI) / 180;
   const a = (o.angle * Math.PI) / 180;
   const [dx, dy] = [Math.cos(a), Math.sin(a)];
   const [nx, ny] = [-dy, dx];
   const [cx, cy] = [w / 2, h / 2];
   const reach = Math.abs(nx) * cx + Math.abs(ny) * cy;
-  // Strokes as [from, bend, to]
   const strokes: [Pt, Pt, Pt][] = [];
   let k = 0;
   for (let t = -reach; t <= reach; k++) {
     const step = o.gap * (0.7 + 0.6 * hash(o.seed * 5.1 + k * 3.7));
     const [px, py] = [cx + nx * t, cy + ny * t];
     t += step;
-    // The part of the line inside the shape: s0..s1 along the direction
     let s0: number;
     let s1: number;
     if (round) {
@@ -412,57 +439,62 @@ function hatch(w0: number, h0: number, round: boolean, o: Hatch): string {
       }
       if (!(s1 > s0)) continue;
     }
-    if (hash(o.seed * 9.3 + k * 1.9) < 0.035) continue; // a skipped stroke
-    // Uneven ends: the hand does not stop exactly at the edge
+    if (hash(o.seed * 9.3 + k * 1.9) < 0.035) continue;
     s0 += (hash(o.seed * 2.3 + k * 7.1) - 0.6) * 5;
     s1 += (hash(o.seed * 6.7 + k * 4.3) - 0.4) * 5;
     if (s1 - s0 < 3) continue;
     const bend = (hash(o.seed * 8.9 + k * 2.3) - 0.5) * Math.min(4, (s1 - s0) * 0.04);
-    // The hand keeps one direction, but never exactly: the stroke turns a little about its middle
     const turn = (hash(o.seed * 7.7 + k * 3.1) - 0.5) * 2 * wobble;
     const [tx, ty] = [Math.cos(a + turn), Math.sin(a + turn)];
     const [sm, half] = [(s0 + s1) / 2, (s1 - s0) / 2];
     const [qx, qy] = [px + dx * sm, py + dy * sm];
-    const [x0, y0] = [qx - tx * half, qy - ty * half];
-    const [x1, y1] = [qx + tx * half, qy + ty * half];
-    const [mx, my] = [qx + nx * bend, qy + ny * bend];
     strokes.push([
-      [x0, y0],
-      [mx, my],
-      [x1, y1],
+      [qx - tx * half, qy - ty * half],
+      [qx + nx * bend, qy + ny * bend],
+      [qx + tx * half, qy + ty * half],
     ]);
   }
-  // The pencil is not lifted: it goes there and back, stroke after stroke, as one zigzag line.
-  // The line is cut into pieces of a few strokes, each with its own pressure (tone and width);
-  // they are also what the drawing animation shows one after another.
-  let out = '';
-  // A piece is drawn as three copies of the line: two wide faint ones and the body over them
-  // (see below). Each copy goes its own slightly wavy way, so the soft edge of a stroke is
-  // uneven too: wider here, narrower there, as the hand and the paper make it.
-  const ds = ['', '', ''];
+  return strokes;
+}
+
+function appendWavy(a0: Pt, bend: Pt, a1: Pt, copy: number, i: number, seed: number): string {
   const sway = [1.05, 0.8, 0.4];
+  const len = Math.hypot(a1[0] - a0[0], a1[1] - a0[1]) || 1;
+  const [nx, ny] = [-(a1[1] - a0[1]) / len, (a1[0] - a0[0]) / len];
+  const n = Math.max(2, Math.round(len / 13));
+  let out = '';
+  for (let k = 1; k <= n; k++) {
+    const t = k / n;
+    const u = 1 - t;
+    const off =
+      noise1(k * 0.8 + i * 7.3 + copy * 31.7 + seed * 2.9) * sway[copy] * Math.min(1, t * 4, u * 4);
+    out += `L${r1(u * u * a0[0] + 2 * u * t * bend[0] + t * t * a1[0] + nx * off)} ${r1(
+      u * u * a0[1] + 2 * u * t * bend[1] + t * t * a1[1] + ny * off,
+    )}`;
+  }
+  return out;
+}
+
+const turnCurve = (a0: Pt, a1: Pt, next: Pt, gap: number): string => {
+  const len = Math.hypot(a1[0] - a0[0], a1[1] - a0[1]) || 1;
+  const reach = Math.min(gap * 0.9, 7);
+  const [ux, uy] = [((a1[0] - a0[0]) / len) * reach, ((a1[1] - a0[1]) / len) * reach];
   const p = (pt: Pt) => `${r1(pt[0])} ${r1(pt[1])}`;
-  /** A stroke from `a0` to `a1` bent through `bend`, as points every ~13 px that sway aside */
-  const wavy = (a0: Pt, bend: Pt, a1: Pt, copy: number, i: number): string => {
-    const len = Math.hypot(a1[0] - a0[0], a1[1] - a0[1]) || 1;
-    const [nx, ny] = [-(a1[1] - a0[1]) / len, (a1[0] - a0[0]) / len];
-    const n = Math.max(2, Math.round(len / 13));
-    let path = '';
-    for (let k = 1; k <= n; k++) {
-      const t = k / n;
-      const u = 1 - t;
-      // No sway at the ends: there the copies meet in the turn to the next stroke
-      const off =
-        noise1(k * 0.8 + i * 7.3 + copy * 31.7 + o.seed * 2.9) *
-        sway[copy] *
-        Math.min(1, t * 4, u * 4);
-      path += `L${p([
-        u * u * a0[0] + 2 * u * t * bend[0] + t * t * a1[0] + nx * off,
-        u * u * a0[1] + 2 * u * t * bend[1] + t * t * a1[1] + ny * off,
-      ])}`;
-    }
-    return path;
-  };
+  return `C${p([a1[0] + ux, a1[1] + uy])} ${p([next[0] + ux, next[1] + uy])} ${p(next)}`;
+};
+
+/**
+ * Pencil hatching of a rectangle or of an ellipse inscribed into it: parallel
+ * strokes of uneven pressure; each one starts and ends a little off the edge,
+ * bends slightly, and now and then the hand skips a stroke
+ */
+function hatch(w0: number, h0: number, round: boolean, o: Hatch): string {
+  const grow = o.grow ?? 0;
+  const [w, h] = [w0 + grow * 2, h0 + grow * 2];
+  const strokes = hatchStrokes(w, h, round, o);
+  let out = '';
+  const ds = ['', '', ''];
+  const p = (pt: Pt) => `${r1(pt[0])} ${r1(pt[1])}`;
   const ends = (i: number): [Pt, Pt] => {
     const [from, , to] = strokes[i];
     return i % 2 ? [to, from] : [from, to];
@@ -470,18 +502,39 @@ function hatch(w0: number, h0: number, round: boolean, o: Hatch): string {
   strokes.forEach(([, bend], i) => {
     const [a0, a1] = ends(i);
     ds.forEach((d, copy) => {
-      ds[copy] = (d || `M${p(a0)}`) + wavy(a0, bend, a1, copy, i);
+      ds[copy] = (d || `M${p(a0)}`) + appendWavy(a0, bend, a1, copy, i, o.seed);
     });
     const last = i === strokes.length - 1;
     let next = a1;
     if (!last) {
-      // A round turn beyond the edge into the next stroke: no sharp corner, no crease
       [next] = ends(i + 1);
-      const len = Math.hypot(a1[0] - a0[0], a1[1] - a0[1]) || 1;
-      const reach = Math.min(o.gap * 0.9, 7);
-      const [ux, uy] = [((a1[0] - a0[0]) / len) * reach, ((a1[1] - a0[1]) / len) * reach];
-      const turn = `C${p([a1[0] + ux, a1[1] + uy])} ${p([next[0] + ux, next[1] + uy])} ${p(next)}`;
+      const turn = turnCurve(a0, a1, next, o.gap);
       ds.forEach((_, copy) => (ds[copy] += turn));
+    }
+    if (!o.seq) {
+      if (!last) return;
+      const bAvg = Math.max(1, o.lw - 1.4);
+      let capD = '';
+      const addCap = (at: Pt, toward: Pt, sweep: number): void => {
+        const len = Math.hypot(toward[0] - at[0], toward[1] - at[1]) || 1;
+        const [ex, ey] = [
+          (-(toward[1] - at[1]) / len) * (bAvg / 2),
+          ((toward[0] - at[0]) / len) * (bAvg / 2),
+        ];
+        capD +=
+          `M${p([at[0] + ex, at[1] + ey])}A${r1(bAvg / 2)} ${r1(bAvg / 2)} 0 0 ${sweep} ` +
+          `${p([at[0] - ex, at[1] - ey])}Z`;
+      };
+      addCap(ends(0)[0], strokes[0][1], 1);
+      addCap(a1, [2 * a1[0] - bend[0], 2 * a1[1] - bend[1]], 0);
+      out =
+        `<g opacity="${(o.alpha * 0.9).toFixed(2)}">` +
+        `<path class="hm-stroke" opacity="0.20" stroke-width="${r1(o.lw + 0.4)}" d="${ds[0]}"/>` +
+        `<path class="hm-stroke" opacity="0.42" stroke-width="${r1(o.lw - 0.5)}" d="${ds[1]}"/>` +
+        `<path class="hm-stroke" opacity="1" stroke-width="${r1(bAvg)}" d="${ds[2]}"/>` +
+        `<path class="hm-fill" d="${capD}"/>` +
+        `</g>`;
+      return;
     }
     if ((i + 1) % HATCH_PIECE && !last) return;
     const piece = Math.floor(i / HATCH_PIECE);
@@ -544,6 +597,8 @@ function draw(
   h: number,
   seed: number,
   press = false,
+  seqAnim = false,
+  titleSpan?: readonly [number, number],
 ): string {
   const bold = press ? 1.4 : 1;
   switch (kind) {
@@ -560,7 +615,15 @@ function draw(
       const angle = -42 + (hash(seed * 1.7) - 0.5) * 6;
       return (
         path(inkRect(w, h, 1.2, seed, grow), 'hm-fill', ` opacity="${press ? 0.6 : 0.42}"`) +
-        hatch(w, h, false, { angle, gap: 5.2, lw: 6 * bold, alpha: 0.85, seed, grow }) +
+        hatch(w, h, false, {
+          angle,
+          gap: 5.2,
+          lw: 6 * bold,
+          alpha: 0.85,
+          seed,
+          grow,
+          seq: seqAnim,
+        }) +
         hatch(w, h, false, {
           angle: angle + 1.5,
           gap: 12,
@@ -568,13 +631,16 @@ function draw(
           alpha: 0.38,
           seed: seed + 50,
           grow,
+          seq: seqAnim,
         }) +
         `<g class="hm-dark">${frame(w, h, -grow, 4, { w: 1.6 * bold, seed: seed + 9, taper: 0.5 })}</g>`
       );
     }
     case 'card':
       return (
-        (press ? hatch(w, h, false, { angle: -42, gap: 9, lw: 5, alpha: 0.14, seed }) : '') +
+        (press
+          ? hatch(w, h, false, { angle: -42, gap: 9, lw: 5, alpha: 0.14, seed, seq: seqAnim })
+          : '') +
         frame(w, h, 0, 5, { w: 1.9 * bold, seed, taper: 0.55 }) +
         faint(frame(w, h, 4, 3, { w: 1.1 * bold, seed: seed + 40, taper: 0.7 }), 0.45) +
         // The chosen option is circled, as one circles an answer with a pencil
@@ -618,15 +684,22 @@ function draw(
       );
     case 'title': {
       // Two rules on both sides of the text
-      const range = document.createRange();
-      range.selectNodeContents(el);
-      const svg = el.querySelector(':scope > svg.hm');
-      if (svg) range.setStartAfter(svg);
-      const text = range.getBoundingClientRect();
-      const box = el.getBoundingClientRect();
-      const gap = 11;
+      let a: number;
+      let b: number;
+      if (titleSpan) {
+        [a, b] = titleSpan;
+      } else {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const svg = el.querySelector(':scope > svg.hm');
+        if (svg) range.setStartAfter(svg);
+        const text = range.getBoundingClientRect();
+        const box = el.getBoundingClientRect();
+        const gap = 11;
+        a = text.left - box.left - gap;
+        b = text.right - box.left + gap;
+      }
       const y = h / 2 + 1;
-      const [a, b] = [text.left - box.left - gap, text.right - box.left + gap];
       let out = '';
       if (a > 14) out += line(0, y, a, y, { w: 1.9, seed, taper: 0.8 });
       if (w - b > 14) out += line(b, y, w, y, { w: 1.9, seed: seed + 9, taper: 0.8 });
@@ -678,9 +751,16 @@ function draw(
     case 'tag-round': {
       const c = w / 2;
       const grow = press ? 2 : 0;
+      const ringSeed = seed + 3;
       return (
-        path(blot(c, h / 2, c + grow, h / 2 + grow, seed), 'hm-paper') +
-        ring(c, h / 2, c - 1.5 + grow, { w: 1.5 * bold, seed: seed + 3, taper: 0.5 })
+        path(tightCircle(c, h / 2, c - 1.2 + grow, h / 2 - 1.2 + grow, ringSeed), 'hm-paper') +
+        ring(c, h / 2, c - 1.5 + grow, {
+          w: 1.5 * bold,
+          seed: ringSeed,
+          taper: 0.5,
+          jit: 0.25,
+          wobble: 0.012,
+        })
       );
     }
   }
@@ -936,6 +1016,8 @@ interface Drawing {
   svg: SVGSVGElement;
   size: string;
   boils: boolean;
+  /** Interval per boil frame in ms (`freeShow`). */
+  boilStepMs: number;
   /** The pointer is over the element / the element is pressed (buttons only) */
   hover: boolean;
   press: boolean;
@@ -954,6 +1036,8 @@ interface Drawing {
   spent: boolean;
   /** Timer that ends the redraw animation */
   settle?: number;
+  /** Marked while temporarily detached by RouteReuseStrategy so SVGs stay cached in RAM */
+  detached?: boolean;
   /** Drawings made ahead of time or already shown (see `render`), the last few */
   cache?: Map<string, Rendered>;
   scribbles?: Map<string, string[]>;
@@ -1019,11 +1103,11 @@ function scribble(w: number, h: number, round: boolean, seed: number): string[] 
 /** The user asked the system for less motion: no drawing animations, no boiling */
 const CALM = !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 /** A real pointer (mouse): only then is there a hover to answer (a phone has none) */
-const HOVER = !!window.matchMedia?.('(hover: hover)').matches;
+const HOVER = !!window.matchMedia?.('(hover: hover) and (pointer: fine)').matches;
 
 /** Elements that answer to the pointer */
 const BUTTONS =
-  '.btn-primary, .btn-secondary, .btn-ghost, .card-btn, .snow-mode, .reaction, .pattern-btn, .theme-toggle, .mandarin-chip, .decor-btn, .snow-btn, .zoom button';
+  '.btn-primary, .btn-secondary, .btn-ghost, .card-btn, .snow-mode, .reaction, .pattern-btn, .theme-toggle, .mandarin-chip, .decor-btn, .snow-btn, .zoom button, .mascot-fab';
 
 /** Buttons inside these answer with the redraw only, without the pencil outline */
 const QUIET = 'shop-sheet';
@@ -1051,32 +1135,130 @@ function toothField(size: number): Float32Array {
     Float32Array.from({ length: cells * cells }, (_, i) => hash(i * 0.917 + k * 53.3)),
   );
   const ease = (t: number): number => t * t * (3 - 2 * t);
+  // Precompute 1D coordinate indices and weights per layer (saves ~3x work in the 2D loop)
+  const xTables = layers.map(([cells]) => {
+    const idx0 = new Uint16Array(size);
+    const idx1 = new Uint16Array(size);
+    const tArr = new Float32Array(size);
+    for (let x = 0; x < size; x++) {
+      const fx = (x / size) * cells;
+      const x0 = Math.floor(fx);
+      idx0[x] = x0;
+      idx1[x] = (x0 + 1) % cells;
+      tArr[x] = ease(fx - x0);
+    }
+    return { idx0, idx1, tArr };
+  });
   const field = new Float32Array(size * size);
   for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      let n = 0;
-      for (let k = 0; k < layers.length; k++) {
-        const [cells, weight] = layers[k];
-        const fx = (x / size) * cells;
-        const fy = (y / size) * cells;
-        const x0 = Math.floor(fx);
-        const y0 = Math.floor(fy);
-        const x1 = (x0 + 1) % cells;
-        const y1 = (y0 + 1) % cells;
-        const tx = ease(fx - x0);
-        const ty = ease(fy - y0);
-        const g = lattices[k];
-        const top = g[y0 * cells + x0] * (1 - tx) + g[y0 * cells + x1] * tx;
-        const bottom = g[y1 * cells + x0] * (1 - tx) + g[y1 * cells + x1] * tx;
-        n += weight * (top * (1 - ty) + bottom * ty);
+    const row = y * size;
+    for (let k = 0; k < layers.length; k++) {
+      const [cells, weight] = layers[k];
+      const fy = (y / size) * cells;
+      const y0 = Math.floor(fy);
+      const y1 = (y0 + 1) % cells;
+      const ty = ease(fy - y0);
+      const oneMinusTy = 1 - ty;
+      const g = lattices[k];
+      const r0 = y0 * cells;
+      const r1off = y1 * cells;
+      const { idx0, idx1, tArr } = xTables[k];
+      for (let x = 0; x < size; x++) {
+        const tx = tArr[x];
+        const x0 = idx0[x];
+        const x1 = idx1[x];
+        const top = g[r0 + x0] * (1 - tx) + g[r0 + x1] * tx;
+        const bottom = g[r1off + x0] * (1 - tx) + g[r1off + x1] * tx;
+        field[row + x] += weight * (top * oneMinusTy + bottom * ty);
       }
-      const i = y * size + x;
-      n = n * 0.82 + hash(i * 1.37) * 0.18;
+    }
+    for (let x = 0; x < size; x++) {
+      const i = row + x;
+      const n = field[i] * 0.82 + hash(i * 1.37) * 0.18;
       // A soft edge between the pits (low noise) and the bumps
       field[i] = ease(Math.min(1, Math.max(0, (n - 0.36) / 0.22)));
     }
   }
   return field;
+}
+
+/**
+ * Fine seamless paper-grain tile placed in `--paper-grain` (replaces the expensive
+ * SVG `<feTurbulence>` filter on `.page`, `.tabs` and `.sheet`).
+ */
+function paperGrain(size = 128): void {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const image = ctx.createImageData(size, size);
+  const d = image.data;
+  for (let i = 0; i < size * size; i++) {
+    const v = hash(i * 2.13 + 7.7);
+    const j = i * 4;
+    d[j] = 115;
+    d[j + 1] = 107;
+    d[j + 2] = 92;
+    d[j + 3] = Math.round(v * 30);
+  }
+  ctx.putImageData(image, 0, 0);
+  canvas.toBlob((blob) => {
+    if (!blob) return;
+    document.documentElement.style.setProperty(
+      '--paper-grain',
+      `url(${URL.createObjectURL(blob)})`,
+    );
+  });
+
+  // Subtle dual-tone paper tooth + fibers for the rolled scroll cylinder so texture reads gently
+  // on both dark and light themes without visual noise.
+  const rCanvas = document.createElement('canvas');
+  rCanvas.width = rCanvas.height = size;
+  const rCtx = rCanvas.getContext('2d');
+  if (!rCtx) return;
+  const rImg = rCtx.createImageData(size, size);
+  const rd = rImg.data;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const idx = y * size + x;
+      const v = hash(idx * 3.17 + 19.3);
+      const coarse = noise1(x * 0.37 + y * 0.23 + 4.1) * 0.5 + 0.5;
+      const speck = v * 0.72 + coarse * 0.28;
+      const j = idx * 4;
+      if (speck > 0.52) {
+        // Light paper fiber flecks
+        rd[j] = 246;
+        rd[j + 1] = 238;
+        rd[j + 2] = 224;
+        rd[j + 3] = Math.round(((speck - 0.52) / 0.48) * 28);
+      } else {
+        // Dark ink/cellulose pores
+        rd[j] = 20;
+        rd[j + 1] = 16;
+        rd[j + 2] = 11;
+        rd[j + 3] = Math.round(((0.52 - speck) / 0.52) * 34);
+      }
+    }
+  }
+  rCtx.putImageData(rImg, 0, 0);
+  // Subtle short paper fibers across the tile
+  for (let i = 0; i < 26; i++) {
+    const fx = hash(i * 11.3 + 2.1) * size;
+    const fy = hash(i * 7.9 + 5.4) * size;
+    const len = 2.5 + hash(i * 3.7 + 1.2) * 4.5;
+    const ang = hash(i * 17.1 + 8.3) * Math.PI * 2;
+    const light = i % 2 === 0;
+    rCtx.strokeStyle = light ? 'rgba(248, 240, 226, 0.09)' : 'rgba(22, 18, 12, 0.11)';
+    rCtx.lineWidth = 0.8;
+    rCtx.beginPath();
+    rCtx.moveTo(fx, fy);
+    rCtx.lineTo(fx + Math.cos(ang) * len, fy + Math.sin(ang) * len);
+    rCtx.stroke();
+  }
+  rCanvas.toBlob((blob) => {
+    if (!blob) return;
+    document.documentElement.style.setProperty('--roll-grain', `url(${URL.createObjectURL(blob)})`);
+  });
 }
 
 /**
@@ -1106,80 +1288,230 @@ function toothMask(name: string, field: Float32Array, min: number): void {
 @Injectable({ providedIn: 'root' })
 export class Handmade {
   private readonly drawings = new Map<HTMLElement, Drawing>();
+  private globalPause = 0;
+  private readonly frozenScopes = new Map<HTMLElement, number>();
+  private frozenScan = false;
+  private readonly frozenResizes = new Set<HTMLElement>();
   // Redraw on the next frame: changing the drawing inside the callback makes the observer loop
-  private readonly resizes = new ResizeObserver((entries) =>
-    requestAnimationFrame(() => entries.forEach((e) => this.redraw(e.target as HTMLElement))),
-  );
+  private readonly resizes = new ResizeObserver((entries) => {
+    const live: HTMLElement[] = [];
+    for (const e of entries) {
+      const target = e.target as HTMLElement;
+      if (this.isFrozen(target)) this.frozenResizes.add(target);
+      else live.push(target);
+    }
+    if (live.length) requestAnimationFrame(() => this.redrawBatch(live));
+  });
+  private observer?: MutationObserver;
   private counter = 0;
   private queued = false;
 
   start(): void {
-    // Texture of pencil on paper: masks made once from one noise field and tiled (much
-    // cheaper than an SVG filter per drawing). A point per screen pixel, at most 3 per CSS pixel.
-    const dense = Math.min(3, Math.max(1, Math.round(window.devicePixelRatio || 1)));
-    const tooth = toothField(160 * dense);
-    // Rough for lines, light for hatching (the text on a button must stay readable)
-    toothMask('--hm-grain', tooth, 0.3);
-    toothMask('--hm-grain-soft', tooth, 0.72);
-    // The mascot; on the dark sheet the dark paper shows through the pits of his white
-    // beard as dirt, so there the tooth is shallower
-    toothMask('--m-grain', tooth, 0.56);
-    toothMask('--m-grain-dark', tooth, 0.76);
     this.listen();
-    // Changes inside drawings (our own redraws, the boiling mascot, the scene) can't move
-    // anything we draw around: only the rest of the page is a reason to look again
-    new MutationObserver((records) => {
-      if (records.some((r) => !(r.target instanceof SVGElement))) this.schedule();
-    }).observe(document.body, {
+    // Changes inside drawings or ticking countdown digits never move drawn shapes around:
+    // ignore SVG mutations and characterData outside titles (ResizeObserver handles box changes)
+    this.observer = new MutationObserver((records) => {
+      const isFxNode = (n: Node) =>
+        n instanceof Element &&
+        (n.classList.contains('paper-roll') || n.classList.contains('paper-crumple-fx'));
+      const relevant = records.some((r) => {
+        if (r.target instanceof SVGElement) return false;
+        if (r.target instanceof Element && r.target.closest('.paper-roll, .paper-crumple-fx'))
+          return false;
+        if (r.type === 'childList') {
+          for (let i = 0; i < r.addedNodes.length; i++) {
+            const n = r.addedNodes[i];
+            if (!(n instanceof SVGElement) && !isFxNode(n)) return true;
+          }
+          for (let i = 0; i < r.removedNodes.length; i++) {
+            const n = r.removedNodes[i];
+            if (!(n instanceof SVGElement) && !isFxNode(n)) return true;
+          }
+          return false;
+        }
+        if (r.type === 'characterData') {
+          const el = r.target.parentElement;
+          return !!el && !!el.closest('.card > h2, .label, .page-title');
+        }
+        if (r.type === 'attributes') {
+          return r.target instanceof Element && classAffectsDrawing(r.oldValue, r.target);
+        }
+        return true;
+      });
+      if (relevant) this.schedule();
+    });
+    this.observer.observe(document.body, {
       childList: true,
       subtree: true,
       characterData: true,
       // Classes: an option gets selected, a tab becomes active
       attributes: true,
       attributeFilter: ['class'],
+      attributeOldValue: true,
     });
-    document.fonts?.ready.then(() => this.drawings.forEach((_, el) => this.redraw(el, true)));
-    this.schedule();
+    document.fonts?.ready.then(() => this.redrawBatch(Array.from(this.drawings.keys()), true));
+    this.scan();
+    paperGrain();
+    // Build the heavier pencil-grain masks lazily after first paint so initial UI renders at once
+    const buildGrain = () => {
+      const tooth = toothField(160);
+      toothMask('--hm-grain', tooth, 0.3);
+      toothMask('--hm-grain-soft', tooth, 0.72);
+      toothMask('--m-grain', tooth, 0.56);
+      toothMask('--m-grain-dark', tooth, 0.76);
+    };
+    if (typeof requestIdleCallback === 'function')
+      requestIdleCallback(buildGrain, { timeout: 450 });
+    else setTimeout(buildGrain, 120);
+  }
+
+  private isFrozen(el: Element): boolean {
+    if (this.globalPause > 0) return true;
+    for (const scope of this.frozenScopes.keys()) {
+      if (scope.contains(el)) return true;
+    }
+    return false;
+  }
+
+  /** Synchronously drains pending MutationObserver records and draws any new undrawn hosts. */
+  flush(): void {
+    const recs = this.observer?.takeRecords();
+    if (this.queued || (recs && recs.length)) {
+      this.queued = false;
+      this.scan();
+    }
+  }
+
+  /**
+   * Freezes idle button pre-rendering, boiling WAAPI layers, and resize redraws inside `scope`
+   * (or globally when `scope` is omitted) after ensuring current DOM elements are already drawn.
+   * Returns an idempotent resume callback.
+   */
+  pause(scope?: HTMLElement): () => void {
+    this.flush();
+    let released = false;
+    if (scope) {
+      this.frozenScopes.set(scope, (this.frozenScopes.get(scope) ?? 0) + 1);
+      for (const [el, d] of this.drawings) {
+        if (scope.contains(el)) d.boiling?.forEach((a) => a.pause());
+      }
+    } else {
+      if (++this.globalPause === 1) {
+        for (const d of this.drawings.values()) {
+          d.boiling?.forEach((a) => a.pause());
+        }
+      }
+    }
+    return () => {
+      if (released) return;
+      released = true;
+      if (scope) {
+        const left = (this.frozenScopes.get(scope) ?? 1) - 1;
+        if (left > 0) this.frozenScopes.set(scope, left);
+        else this.frozenScopes.delete(scope);
+      } else if (this.globalPause > 0) {
+        this.globalPause--;
+      }
+      for (const [el, d] of this.drawings) {
+        if (!d.detached && !this.isFrozen(el)) {
+          d.boiling?.forEach((a) => {
+            if (a.playState === 'paused') a.play();
+          });
+        }
+      }
+      if (this.frozenScan && this.globalPause === 0 && this.frozenScopes.size === 0) {
+        this.frozenScan = false;
+        this.schedule();
+      }
+      if (this.frozenResizes.size) {
+        const live: HTMLElement[] = [];
+        for (const el of Array.from(this.frozenResizes)) {
+          if (!this.isFrozen(el)) {
+            this.frozenResizes.delete(el);
+            live.push(el);
+          }
+        }
+        if (live.length) requestAnimationFrame(() => this.redrawBatch(live));
+      }
+      if (this.pending.size && !this.idleQueued) {
+        for (const el of this.pending) {
+          if (!this.isFrozen(el)) {
+            this.ahead(el);
+            break;
+          }
+        }
+      }
+    };
   }
 
   private schedule(): void {
     if (this.queued) return;
     this.queued = true;
-    requestAnimationFrame(() => {
+    // Draw in a microtask before the browser paints newly inserted buttons/cards
+    queueMicrotask(() => {
       this.queued = false;
       this.scan();
     });
   }
 
+  /** Releases any detached RouteReuseStrategy drawings under `root` when a route handle is evicted. */
+  releaseDetachedRoot(root: HTMLElement): void {
+    root.removeAttribute('data-hm-keep');
+    this.scan();
+  }
+
   private scan(): void {
-    // Forget what has left the page or is no longer what it was (a tab that stopped being active…)
+    // Forget what has permanently left the page, while keeping elements detached by RouteReuseStrategy
     this.drawings.forEach((d, el) => {
-      if (el.isConnected && kindOf(el) === d.kind) return;
+      if (!el.isConnected) {
+        if (el.closest('[data-hm-keep]')) {
+          if (!d.detached) {
+            d.detached = true;
+            this.resizes.unobserve(el);
+            d.boiling?.forEach((a) => a.pause());
+          }
+          return;
+        }
+      } else if (kindOf(el) === d.kind) {
+        if (d.detached) {
+          d.detached = false;
+          this.resizes.observe(el);
+          if (!this.isFrozen(el)) {
+            d.boiling?.forEach((a) => {
+              if (a.playState === 'paused') a.play();
+            });
+          }
+        }
+        return;
+      }
       this.resizes.unobserve(el);
       d.svg.remove();
       d.outline?.remove();
       d.layers?.forEach((layer) => layer.remove());
-      el.classList.remove('hm-host', 'hm-bare', 'hm-btn');
+      el.classList.remove('hm-host', 'hm-ready', 'hm-bare', 'hm-btn');
       this.drawings.delete(el);
     });
-    document.querySelectorAll<HTMLElement>(SELECTOR).forEach((el) => {
-      if (this.drawings.has(el)) {
-        // The text, the size or the state (selected, done…) may have changed
-        this.redraw(el);
-        return;
-      }
+    const matched = Array.from(document.querySelectorAll<HTMLElement>(SELECTOR));
+    // Phase 1 (read): inspect computed position on new non-field hosts before any DOM writes
+    const fresh: { el: HTMLElement; kind: Kind; makeRel: boolean }[] = [];
+    for (let i = 0; i < matched.length; i++) {
+      const el = matched[i];
+      if (this.drawings.has(el)) continue;
       const kind = kindOf(el)!;
+      const makeRel = kind !== 'field' && getComputedStyle(el).position === 'static';
+      fresh.push({ el, kind, makeRel });
+    }
+    // Phase 2 (write): attach SVG shells and host classes in one pass
+    for (let i = 0; i < fresh.length; i++) {
+      const { el, kind, makeRel } = fresh[i];
       const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
       svg.setAttribute('class', `hm hm-${kind}`);
       svg.setAttribute('aria-hidden', 'true');
       if (kind === 'field') {
-        // Laid over the field, as its next sibling
         el.after(svg);
       } else {
         el.classList.add('hm-host');
-        if (BARE.includes(kind)) el.classList.add('hm-bare');
-        // The drawing is placed against its element (absolute/fixed elements already are a frame)
-        if (getComputedStyle(el).position === 'static') el.style.position = 'relative';
+        if (makeRel) el.style.position = 'relative';
         if (kind === 'picture') el.append(svg);
         else el.prepend(svg);
       }
@@ -1189,6 +1521,7 @@ export class Handmade {
         svg,
         size: '',
         boils: el.matches(BOILING),
+        boilStepMs: el.matches('.mascot-fab') ? MASCOT_FAB_BOIL_MS : 1000 / BOIL_FPS,
         hover: false,
         press: false,
         nonce: 0,
@@ -1198,42 +1531,103 @@ export class Handmade {
       });
       if (el.matches(BUTTONS)) el.classList.add('hm-btn');
       this.resizes.observe(el);
-      this.redraw(el);
-    });
+    }
+    const live: HTMLElement[] = [];
+    for (let i = 0; i < matched.length; i++) {
+      const el = matched[i];
+      if (!el.classList.contains('hm-ready') || !this.isFrozen(el)) {
+        live.push(el);
+      } else {
+        this.frozenResizes.add(el);
+      }
+    }
+    // Phase 3 (batch read + batch write): measure all boxes once, then update SVG markup
+    this.redrawBatch(live);
+    // Drop attribute mutations added by scan/redrawBatch itself so it doesn't re-run
+    this.observer?.takeRecords();
+  }
+
+  private redrawBatch(els: HTMLElement[], force = false): void {
+    const boxes: {
+      el: HTMLElement;
+      w: number;
+      h: number;
+      left: number;
+      top: number;
+      titleSpan?: readonly [number, number];
+    }[] = [];
+    for (let i = 0; i < els.length; i++) {
+      const el = els[i];
+      const d = this.drawings.get(el);
+      if (!d) continue;
+      const w = el.offsetWidth;
+      const h = el.offsetHeight;
+      if (!w || !h) continue;
+      const left = d.kind === 'field' ? el.offsetLeft - PAD : 0;
+      const top = d.kind === 'field' ? el.offsetTop - PAD : 0;
+      let titleSpan: [number, number] | undefined;
+      if (d.kind === 'title') {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const svg = el.querySelector(':scope > svg.hm');
+        if (svg) range.setStartAfter(svg);
+        const text = range.getBoundingClientRect();
+        const box = el.getBoundingClientRect();
+        titleSpan = [text.left - box.left - 11, text.right - box.left + 11];
+      }
+      boxes.push({ el, w, h, left, top, titleSpan });
+    }
+    for (let i = 0; i < boxes.length; i++) {
+      const b = boxes[i];
+      this.redraw(b.el, force, 0, b);
+    }
   }
 
   /**
    * @param animate ms: the new drawing is made stroke by stroke over this time,
    * the old one fades away under it (0: just replace)
    */
-  private redraw(el: HTMLElement, force = false, animate = 0): void {
+  private redraw(
+    el: HTMLElement,
+    force = false,
+    animate = 0,
+    box?: {
+      w: number;
+      h: number;
+      left: number;
+      top: number;
+      titleSpan?: readonly [number, number];
+    },
+  ): void {
     const d = this.drawings.get(el);
     if (!d) return;
-    const w = el.offsetWidth;
-    const h = el.offsetHeight;
+    const w = box ? box.w : el.offsetWidth;
+    const h = box ? box.h : el.offsetHeight;
     if (!w || !h) return;
     if (d.kind === 'field') {
       // Follows the field: it is not inside it
-      d.svg.style.left = `${el.offsetLeft - PAD}px`;
-      d.svg.style.top = `${el.offsetTop - PAD}px`;
+      d.svg.style.left = `${box ? box.left : el.offsetLeft - PAD}px`;
+      d.svg.style.top = `${box ? box.top : el.offsetTop - PAD}px`;
     }
     const textKey = d.kind === 'title' ? (el.textContent ?? '') : '';
     const state = STATES.filter((c) => el.classList.contains(c)).join('.');
-    const size = `${w}x${h}|${textKey}|${state}`;
+    const keyH = d.kind === 'top-rule' ? 4 : h;
+    const size = `${w}x${keyH}|${textKey}|${state}`;
     if (size === d.size && !force) return;
     d.size = size;
     d.svg.setAttribute('width', String(w + PAD * 2));
-    d.svg.setAttribute('height', String(h + PAD * 2));
-    d.svg.setAttribute('viewBox', `${-PAD} ${-PAD} ${w + PAD * 2} ${h + PAD * 2}`);
+    d.svg.setAttribute('height', String(keyH + PAD * 2));
+    d.svg.setAttribute('viewBox', `${-PAD} ${-PAD} ${w + PAD * 2} ${keyH + PAD * 2}`);
     let html = '';
-    const { markups, pieces } = this.render(el, d, w, h, d.nonce, d.press);
+    const { markups, pieces } = this.render(el, d, w, h, d.nonce, d.press, box?.titleSpan);
     const free = d.free && !CALM;
+    const frozen = this.isFrozen(el);
     if (free) {
       // The first variant stays in the drawing, the others go to their own layers
       html = `<g class="hm-v">${markups[0]}</g>`;
       this.freeLayers(d, markups.slice(1));
-      // Pressed, hovered or being drawn anew: it stands still (only the first layer is seen)
-      this.freeShow(d, !animate && !d.hover && !d.press);
+      // Pressed, hovered, being drawn anew, or frozen during roll: stands still
+      this.freeShow(d, !animate && !d.hover && !d.press, frozen);
     } else
       markups.forEach(
         (markup, v) => (html += `<g class="hm-v"${v ? ' style="display:none"' : ''}>${markup}</g>`),
@@ -1254,6 +1648,8 @@ export class Handmade {
       d.svg.classList.remove('hm-anim');
       d.svg.innerHTML = html;
     }
+    el.classList.add('hm-ready');
+    if (BARE.includes(d.kind)) el.classList.add('hm-bare');
     if (el.classList.contains('hm-btn')) this.ahead(el);
   }
 
@@ -1268,8 +1664,10 @@ export class Handmade {
     h: number,
     nonce: number,
     press: boolean,
+    titleSpan?: readonly [number, number],
   ): Rendered {
     const variants = d.boils && !press ? BOIL_VARIANTS : 1;
+    const isBtn = el.classList.contains('hm-btn');
     const seed = d.seed + nonce * 7.7;
     const key = `${d.size}|${seed}|${press ? 1 : 0}|${variants}`;
     const cache = (d.cache ??= new Map());
@@ -1281,7 +1679,9 @@ export class Handmade {
       hit = { markups: [], pieces: 1 };
       for (let v = 0; v < variants; v++) {
         seq = 0;
-        hit.markups.push(draw(d.kind, el, w, h, seed + v * 101, press));
+        hit.markups.push(
+          draw(d.kind, el, w, h, seed + v * 101, press, isBtn && v === 0, titleSpan),
+        );
         hit.pieces = Math.max(hit.pieces, seq);
       }
     }
@@ -1305,16 +1705,18 @@ export class Handmade {
     if (this.idleQueued) return;
     this.idleQueued = true;
     const work = (deadline: { timeRemaining(): number }) => {
+      let done = 0;
       for (const target of this.pending) {
-        if (deadline.timeRemaining() < 3) break;
+        if (done >= 2 || deadline.timeRemaining() < 6) break;
+        if (this.isFrozen(target)) continue;
         this.pending.delete(target);
         const d = this.drawings.get(target);
         const w = target.offsetWidth;
         const h = target.offsetHeight;
         if (!d || !w || !h || !target.isConnected) continue;
+        done++;
         // Pressed now / released now, and for a still button the next hover drawing
         this.render(target, d, w, h, d.nonce, !d.press);
-        this.render(target, d, w, h, d.nonce, d.press);
         if (!d.boils && HOVER) {
           this.render(target, d, w, h, d.nonce + 1, false);
           this.render(target, d, w, h, d.nonce + 1, true);
@@ -1324,7 +1726,8 @@ export class Handmade {
           if (!d.boils && HOVER) this.scribble(target, d, w, h, d.nonce + 1);
         }
       }
-      if (this.pending.size) whenIdle(work);
+      if (this.pending.size && Array.from(this.pending).some((t) => !this.isFrozen(t)))
+        whenIdle(work);
       else this.idleQueued = false;
     };
     whenIdle(work);
@@ -1373,7 +1776,7 @@ export class Handmade {
    * variant was seen — the hatching of the main button blinked. A variant also stays a
    * little longer than its share, so the next one is always there before it goes.
    */
-  private freeShow(d: Drawing, on: boolean): void {
+  private freeShow(d: Drawing, on: boolean, startPaused = false): void {
     d.boiling?.forEach((a) => a.cancel());
     d.boiling = undefined;
     const layers = d.layers ?? [];
@@ -1388,7 +1791,7 @@ export class Handmade {
       { opacity: 0, offset: share + 0.0121 },
       { opacity: 0, offset: 1 },
     ];
-    const duration = (all.length * 1000) / BOIL_FPS;
+    const duration = all.length * d.boilStepMs;
     d.boiling = all.map((el, i) => {
       // Variant i is seen during its own share of the cycle
       const a = el.animate(frames, {
@@ -1397,6 +1800,7 @@ export class Handmade {
         iterationStart: 1 - i * share,
       });
       a.startTime = 0;
+      if (startPaused) a.pause();
       return a;
     });
   }
@@ -1469,15 +1873,17 @@ export class Handmade {
         this.freeShow(d, !d.hover && !d.press);
       this.outline(el, d);
     };
-    document.addEventListener('pointerover', (e) => {
-      const hit = find(e);
-      if (hit && e.pointerType === 'mouse') set(...hit, 'hover', true);
-    });
+    if (HOVER) {
+      document.addEventListener('pointerover', (e) => {
+        const hit = find(e);
+        if (hit && e.pointerType === 'mouse') set(...hit, 'hover', true);
+      });
+    }
     document.addEventListener('pointerout', (e) => {
       const hit = find(e);
       if (!hit || hit[0].contains(e.relatedTarget as Node | null)) return;
-      set(...hit, 'hover', false);
-      set(...hit, 'press', false);
+      if (HOVER && hit[1].hover) set(...hit, 'hover', false);
+      if (hit[1].press) set(...hit, 'press', false);
     });
     document.addEventListener('pointerdown', (e) => {
       const hit = find(e);
@@ -1490,4 +1896,285 @@ export class Handmade {
     document.addEventListener('pointerup', release);
     document.addEventListener('pointercancel', release);
   }
+}
+
+export interface TabSlotBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+function strokeLine(
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  edge: number,
+  seed: number,
+): string {
+  const len = Math.hypot(x1 - x0, y1 - y0) || 1;
+  const n = Math.max(4, Math.round(len / 12));
+  const [nx, ny] = [-(y1 - y0) / len, (x1 - x0) / len];
+  const tilt = (hash(seed * 3.7) - 0.5) * Math.min(2.6, len * 0.012);
+  let d = '';
+  for (let i = 0; i <= n; i++) {
+    const t = i / n;
+    const u = 1 - t;
+    const sway = noise1(i * 0.85 + seed * 2.9) * 0.65 * Math.min(1, t * 4, u * 4);
+    const px = x0 + (x1 - x0) * t + nx * (tilt * (t - 0.5) + sway);
+    const py = y0 + (y1 - y0) * t + ny * (tilt * (t - 0.5) + sway);
+    d += `${i === 0 ? 'M' : 'L'}${r1(px)} ${r1(py)}`;
+  }
+  return `<path class="hm-stroke hm-dark tab-edge" pathLength="1" data-edge="${edge}" stroke-width="1.6" d="${d}"/>`;
+}
+
+function chainedHatchPass(
+  slots: TabSlotBox[],
+  opts: Omit<Hatch, 'grow' | 'seq'>,
+  pass: number,
+): string {
+  const ds = ['', '', ''];
+  const starts: number[] = [];
+  const ends: number[] = [];
+  const p = (pt: Pt) => `${r1(pt[0])} ${r1(pt[1])}`;
+  let prevEnd: Pt | null = null;
+  let prevFrom: Pt | null = null;
+
+  slots.forEach((s, si) => {
+    const strokes = hatchStrokes(s.w, s.h, false, { ...opts, seed: opts.seed + si * 19 });
+    if (!strokes.length) return;
+    const shift = (pt: Pt): Pt => [pt[0] + s.x, pt[1] + s.y];
+    const endsAt = (i: number): [Pt, Pt] => {
+      const [from, , to] = strokes[i];
+      return i % 2 ? [shift(to), shift(from)] : [shift(from), shift(to)];
+    };
+
+    const [first0] = endsAt(0);
+    if (si === 0) {
+      starts.push(0);
+    } else if (prevEnd && prevFrom) {
+      // Soft S-curve bridge through the narrow gap between adjacent tabs
+      const midX = (prevEnd[0] + first0[0]) / 2;
+      const midY = (prevEnd[1] + first0[1]) / 2;
+      const dyPrev = prevEnd[1] - prevFrom[1];
+      const dxPrev = prevEnd[0] - prevFrom[0];
+      const len = Math.hypot(dxPrev, dyPrev) || 1;
+      const ux = (dxPrev / len) * 5;
+      const uy = (dyPrev / len) * 5;
+      const bridge = `C${p([prevEnd[0] + ux, prevEnd[1] + uy])} ${p([midX, midY])} ${p(first0)}`;
+      ds.forEach((_, copy) => (ds[copy] += bridge));
+      starts.push(ds[2].length);
+    }
+
+    let lastA0: Pt = first0;
+    let lastA1: Pt = first0;
+    strokes.forEach(([, bendPt], i) => {
+      const [a0, a1] = endsAt(i);
+      const bend = shift(bendPt);
+      ds.forEach((d, copy) => {
+        ds[copy] = (d || `M${p(a0)}`) + appendWavy(a0, bend, a1, copy, i, opts.seed + si * 19);
+      });
+      if (i < strokes.length - 1) {
+        const [next] = endsAt(i + 1);
+        const turn = turnCurve(a0, a1, next, opts.gap);
+        ds.forEach((_, copy) => (ds[copy] += turn));
+      }
+      lastA0 = a0;
+      lastA1 = a1;
+    });
+    ends.push(ds[2].length);
+    prevFrom = lastA0;
+    prevEnd = lastA1;
+  });
+
+  const bAvg = Math.max(1, opts.lw - 1.4);
+  const cls = `hm-stroke tab-snake tab-snake-${pass}`;
+  const cuts = ` data-starts="${starts.join(',')}" data-ends="${ends.join(',')}"`;
+  return (
+    `<g opacity="${(opts.alpha * 0.9).toFixed(2)}">` +
+    `<path class="${cls}" pathLength="1000" opacity="0.20" stroke-width="${r1(opts.lw + 0.4)}" d="${ds[0]}"/>` +
+    `<path class="${cls}" pathLength="1000" opacity="0.42" stroke-width="${r1(opts.lw - 0.5)}" d="${ds[1]}"/>` +
+    `<path class="${cls} tab-snake-ref" pathLength="1000"${cuts} opacity="1" stroke-width="${r1(bAvg)}" d="${ds[2]}"/>` +
+    `</g>`
+  );
+}
+
+/**
+ * Renders the shop tab highlight SVG: subtle per-slot fills, three full-slot
+ * hatchings chained into one continuous snake path via `--s1-len`/`--s1-off`,
+ * and per-slot corner-overshooting outlines that erase and redraw via `stroke-dashoffset`.
+ */
+export function shopTabsSvg(w: number, h: number, slots: TabSlotBox[], seed = 17): string {
+  if (!slots.length || w <= 0 || h <= 0) return '';
+  const angle = -42 + (hash(seed * 1.7) - 0.5) * 6;
+
+  const fills = slots
+    .map(
+      (s, i) =>
+        `<g class="tab-fill" data-slot="${i}" style="opacity:0" transform="translate(${r1(s.x)} ${r1(s.y)})">` +
+        path(inkRect(s.w, s.h, 1.2, seed + i * 19), 'hm-fill') +
+        `</g>`,
+    )
+    .join('');
+
+  const snake =
+    chainedHatchPass(slots, { angle, gap: 5.2, lw: 6, alpha: 0.85, seed }, 1) +
+    chainedHatchPass(
+      slots,
+      { angle: angle + 1.5, gap: 12, lw: 4.5, alpha: 0.38, seed: seed + 50 },
+      2,
+    );
+
+  const edges = slots
+    .map((s, i) => {
+      const es = seed + 9 + i * 31;
+      const o = (k: number) => 4 * (0.35 + hash(es * 17.3 + k * 5.7));
+      return (
+        `<g class="tab-edges" data-slot="${i}" transform="translate(${r1(s.x)} ${r1(s.y)})">` +
+        strokeLine(-o(1), 0, s.w + o(2), 0, 0, es + 1) +
+        strokeLine(s.w, -o(3), s.w, s.h + o(4), 1, es + 2) +
+        strokeLine(s.w + o(5), s.h, -o(6), s.h, 2, es + 3) +
+        strokeLine(0, s.h + o(7), 0, -o(8), 3, es + 4) +
+        `</g>`
+      );
+    })
+    .join('');
+
+  return (
+    `<svg class="hm hm-ink-block shop-tab-svg" viewBox="0 0 ${w} ${h}" aria-hidden="true">` +
+    fills +
+    snake +
+    edges +
+    `</svg>`
+  );
+}
+
+/**
+ * Generates an organic uneven paper silhouette (`clipPath`) and matching hand-drawn
+ * pencil outlines + irregular coiled-paper end ellipses for the scroll roll cylinder.
+ */
+export function paperRollGraphic(
+  w: number,
+  h: number,
+  orientation: 'horizontal' | 'vertical',
+  seed = 23,
+): { clipPath: string; svg: string } {
+  const horiz = orientation === 'horizontal';
+  const L = horiz ? w : h;
+  const T = horiz ? h : w;
+  if (L <= 4 || T <= 4) return { clipPath: '', svg: '' };
+
+  const pt = (u: number, v: number): Pt => (horiz ? [u, v] : [v, u]);
+  const ru = Math.min(5.2, T * 0.22);
+  const rv = Math.max(4, T * 0.42);
+  const cap = ru + 2;
+  const amp = 1.45;
+  const steps = Math.max(3, Math.round((L - cap * 2) / 12));
+
+  // Build organic closed body silhouette (top edge -> far cap -> bottom edge -> near cap)
+  const bodyPts: Pt[] = [];
+  const edgeA: Pt[] = [];
+  const edgeB: Pt[] = [];
+
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const u = cap + (L - cap * 2) * t;
+    const nA = noise1(i * 0.85 + seed * 7.7) * amp;
+    const nB = noise1(i * 0.85 + seed * 13.1 + 31) * amp;
+    const vA = 1.2 + nA;
+    const vB = T - 1.2 + nB;
+    bodyPts.push(pt(u, vA));
+    edgeA.push(pt(u, vA));
+    edgeB.push(pt(u, vB));
+  }
+
+  // Right / bottom end cap arc
+  const capSteps = 5;
+  for (let i = 1; i < capSteps; i++) {
+    const a = -Math.PI / 2 + (i / capSteps) * Math.PI;
+    const j = noise1(i * 1.1 + seed * 5.1) * 1.1;
+    bodyPts.push(pt(L - cap + Math.cos(a) * (cap - 0.5 + j), T / 2 + Math.sin(a) * (T / 2 - 1)));
+  }
+
+  for (let i = steps; i >= 0; i--) {
+    bodyPts.push(edgeB[i]);
+  }
+
+  // Left / top end cap arc
+  const startCapArc: Pt[] = [];
+  for (let i = 1; i < capSteps; i++) {
+    const a = Math.PI / 2 + (i / capSteps) * Math.PI;
+    const j = noise1(i * 1.1 + seed * 9.3) * 1.1;
+    const p = pt(cap + Math.cos(a) * (cap - 0.5 + j), T / 2 + Math.sin(a) * (T / 2 - 1));
+    startCapArc.push(p);
+    bodyPts.push(p);
+  }
+
+  const clipPath = `path("${blob(bodyPts)}")`;
+
+  // Hand-drawn pencil outlines along both long edges
+  const outlines =
+    ribbon(edgeA, { w: 1.5, seed: seed + 1, jit: 0.75, taper: 0.45 }) +
+    ribbon(edgeB.slice().reverse(), { w: 1.5, seed: seed + 2, jit: 0.75, taper: 0.45 });
+
+  // Vertical rolls are viewed from the bottom end: the top cap curves away without an open spiral.
+  const startCapOutline = ribbon([edgeB[0], ...startCapArc, edgeA[0]], {
+    w: 1.4,
+    seed: seed + 11,
+    jit: 0.55,
+    taper: 0.35,
+  });
+
+  // Subtle longitudinal paper fibers/scratches along the rolled sheet body
+  let fibers = '';
+  const span = Math.max(20, L - cap * 2 - 12);
+  const fiberCount = Math.max(3, Math.round(span / 55));
+  for (let f = 0; f < fiberCount; f++) {
+    const u0 = cap + 6 + hash(f * 13.7 + seed) * (span - 18);
+    const u1 = Math.min(L - cap - 6, u0 + 18 + hash(f * 5.9 + seed) * 28);
+    const vBase = T * (0.28 + hash(f * 9.1 + seed * 3) * 0.46);
+    const fPts: Pt[] = [
+      pt(u0, vBase + noise1(f + seed) * 0.7),
+      pt((u0 + u1) / 2, vBase + noise1(f + seed + 4) * 0.9),
+      pt(u1, vBase + noise1(f + seed + 8) * 0.7),
+    ];
+    fibers += ribbon(fPts, { w: 0.75, seed: seed + 40 + f, jit: 0.45, taper: 0.65 });
+  }
+
+  // Irregular coiled-paper ellipses at both ends
+  const endCoil = (cu: number, s: number): string => {
+    const cv = T / 2;
+    const ovalPts: Pt[] = [];
+    const nOval = 12;
+    for (let i = 0; i <= nOval; i++) {
+      const a = (i / nOval) * Math.PI * 2 + s * 0.4;
+      const k = 1 + 0.16 * noise1(i * 0.9 + s * 4.3);
+      ovalPts.push(pt(cu + Math.cos(a) * ru * k, cv + Math.sin(a) * rv * k));
+    }
+    const baseFill = `<path class="hm-roll-end" d="${blob(ovalPts.slice(0, -1))}"/>`;
+    const outerStroke = ribbon(ovalPts, { w: 1.3, seed: s + 3, jit: 0.4, taper: 0.2 });
+
+    const spiralPts: Pt[] = [];
+    const nSp = 16;
+    for (let i = 0; i <= nSp; i++) {
+      const t = i / nSp;
+      const a = s + t * Math.PI * 3.6;
+      const rad = (0.78 - t * 0.62) * (1 + 0.14 * noise1(i * 0.8 + s * 2.7));
+      spiralPts.push(pt(cu + Math.cos(a) * ru * rad, cv + Math.sin(a) * rv * rad));
+    }
+    const spiralStroke = ribbon(spiralPts, { w: 1.05, seed: s + 7, jit: 0.3, taper: 0.35 });
+    const dot = `<circle class="hm-fill" cx="${r1(pt(cu, cv)[0])}" cy="${r1(pt(cu, cv)[1])}" r="1.4" opacity="0.72"/>`;
+    return baseFill + outerStroke + spiralStroke + dot;
+  };
+
+  const svg =
+    `<svg class="hm-roll-svg" width="${r1(w)}" height="${r1(h)}" viewBox="0 0 ${r1(w)} ${r1(h)}" aria-hidden="true">` +
+    `<g opacity="0.13">${fibers}</g>` +
+    outlines +
+    (horiz ? endCoil(cap, seed + 11) : startCapOutline) +
+    endCoil(L - cap, seed + 29) +
+    `</svg>`;
+
+  return { clipPath, svg };
 }

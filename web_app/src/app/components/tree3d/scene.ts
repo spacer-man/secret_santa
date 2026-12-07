@@ -16,11 +16,20 @@ import { PerfHud } from './perf-hud';
 import { terrainGeometry, terrainHeight, terrainOutline } from './terrain';
 import { ModelName, Models } from './models';
 import { Body, Circle, FREE, circlesOf, displacement, makeBody, resolve, shape } from './layout';
-import { TIERS, TREE_TOP, buildFirTree, treeRadius } from './tree-model';
+import {
+  TIERS,
+  TREE_TOP,
+  buildFirTree,
+  treeBranchTip,
+  treeRadius,
+  treeRadiusAt,
+} from './tree-model';
 import { Glitter, buildGlitter, sampleSurface, snowMaterial } from './snow';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+
+const CAN_HOVER = !!window.matchMedia?.('(hover: hover) and (pointer: fine)').matches;
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { HIDDEN_LAYER, emit, pushForward } from './glow';
 import { SunPlace, blendDaylight, daylightAt, sunInScene } from './daytime';
@@ -218,35 +227,37 @@ function normalFromHeight(height: HTMLCanvasElement, strength: number): THREE.Ca
   out.height = h;
   const octx = out.getContext('2d')!;
   const img = octx.createImageData(w, h);
-  const at = (x: number, y: number) => src[(((y + h) % h) * w + ((x + w) % w)) * 4] / 255;
+  const dst = img.data;
+  const inv255 = 1 / 255;
   for (let y = 0; y < h; y++) {
+    const ym = ((y - 1 + h) % h) * w;
+    const y0 = y * w;
+    const yp = ((y + 1) % h) * w;
     for (let x = 0; x < w; x++) {
-      const dx =
-        at(x + 1, y - 1) +
-        2 * at(x + 1, y) +
-        at(x + 1, y + 1) -
-        at(x - 1, y - 1) -
-        2 * at(x - 1, y) -
-        at(x - 1, y + 1);
-      const dy =
-        at(x - 1, y + 1) +
-        2 * at(x, y + 1) +
-        at(x + 1, y + 1) -
-        at(x - 1, y - 1) -
-        2 * at(x, y - 1) -
-        at(x + 1, y - 1);
+      const xm = (x - 1 + w) % w;
+      const xp = (x + 1) % w;
+      const tl = src[(ym + xm) * 4];
+      const tc = src[(ym + x) * 4];
+      const tr = src[(ym + xp) * 4];
+      const ml = src[(y0 + xm) * 4];
+      const mr = src[(y0 + xp) * 4];
+      const bl = src[(yp + xm) * 4];
+      const bc = src[(yp + x) * 4];
+      const br = src[(yp + xp) * 4];
+      const dx = (tr + 2 * mr + br - (tl + 2 * ml + bl)) * inv255;
+      const dy = (bl + 2 * bc + br - (tl + 2 * tc + tr)) * inv255;
       let nx = -dx * strength;
       let ny = dy * strength;
       let nz = 1;
-      const len = Math.hypot(nx, ny, nz);
-      nx /= len;
-      ny /= len;
-      nz /= len;
-      const i = (y * w + x) * 4;
-      img.data[i] = (nx * 0.5 + 0.5) * 255;
-      img.data[i + 1] = (ny * 0.5 + 0.5) * 255;
-      img.data[i + 2] = (nz * 0.5 + 0.5) * 255;
-      img.data[i + 3] = 255;
+      const invLen = 1 / Math.hypot(nx, ny, nz);
+      nx *= invLen;
+      ny *= invLen;
+      nz *= invLen;
+      const i = (y0 + x) * 4;
+      dst[i] = (nx * 0.5 + 0.5) * 255;
+      dst[i + 1] = (ny * 0.5 + 0.5) * 255;
+      dst[i + 2] = (nz * 0.5 + 0.5) * 255;
+      dst[i + 3] = 255;
     }
   }
   octx.putImageData(img, 0, 0);
@@ -355,13 +366,17 @@ export class TreeWorld {
    * Rich light: lanterns and windows really light the snow around, bright things
    * glow through the bloom. Weak devices keep only flat glow sprites.
    */
-  private readonly realLights = realLightsWanted();
+  private readonly realLights: boolean;
   /** Brightness of light sources: more than 1 only with the bloom */
-  private readonly bloom = this.realLights ? BLOOM_POWER : 1;
+  private readonly bloom: number;
   private composer?: EffectComposer;
   private bloomPass?: UnrealBloomPass;
+  private outputPass?: OutputPass;
+  private renderTarget?: THREE.WebGLRenderTarget;
+  private readonly halos: THREE.Object3D[] = [];
   /** Light of the lantern figure from the shop (always in the scene: adding lights recompiles shaders) */
-  private readonly figureLight = this.realLights ? this.lampLight() : null;
+  private readonly figureLight: THREE.PointLight | null;
+  private readonly lanterns: Lanterns;
   private readonly outlineMat = new THREE.MeshBasicMaterial({
     color: 0x0b0a1e,
     side: THREE.BackSide,
@@ -382,6 +397,7 @@ export class TreeWorld {
   private frame = 0;
   private running = false;
   private visible = true;
+  private paused = false;
   private clock = new THREE.Clock();
   private observer?: IntersectionObserver;
   private readonly cleanup: (() => void)[] = [];
@@ -394,31 +410,31 @@ export class TreeWorld {
     private readonly callbacks: SceneCallbacks,
   ) {
     facingLights();
+    const wanted = realLightsWanted();
     this.renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: true,
+      // When EffectComposer is active, it renders to its own MSAA target; skip redundant backbuffer MSAA
+      antialias: !wanted,
       powerPreference: 'low-power',
     });
+    const gl = this.renderer.getContext();
+    this.realLights =
+      wanted && this.renderer.capabilities.isWebGL2 && !!gl.getExtension('EXT_color_buffer_float');
+    this.bloom = this.realLights ? BLOOM_POWER : 1;
+    this.figureLight = this.realLights ? this.lampLight() : null;
+    this.lanterns = lanternFactory({
+      toon: (c, e) => this.toon(c, e),
+      snow: () => this.snowMat(),
+      glow: (c, sz, o) => this.glow(c, sz, o),
+      light: () => (this.realLights ? this.lampLight() : null),
+      bloom: this.bloom,
+    });
+    const mobile = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+    this.startSamples = this.realLights ? (mobile ? 2 : 4) : 0;
     this.pixelRatio = this.startRatio = initialPixelRatio(this.realLights);
     this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    if (this.realLights) {
-      // Bloom: the frame is drawn into a buffer that keeps colours brighter than
-      // white, everything above the threshold is blurred and added on top
-      const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
-      this.composer = new EffectComposer(this.renderer, target);
-      this.composer.addPass(new RenderPass(this.scene, this.camera));
-      this.bloomPass = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.6, 0.45, 1.0);
-      // The glow can be blurred at a lower resolution than the frame (see watchPerf)
-      const bloomSize = this.bloomPass.setSize.bind(this.bloomPass);
-      this.bloomPass.setSize = (w: number, h: number) =>
-        bloomSize(
-          Math.max(1, Math.round(w * this.bloomScale)),
-          Math.max(1, Math.round(h * this.bloomScale)),
-        );
-      this.composer.addPass(this.bloomPass);
-      this.composer.addPass(new OutputPass());
-    }
+    if (this.realLights) this.setupComposer(this.startSamples);
 
     this.scene.fog = new THREE.Fog(0x0b0c22, 22, 70);
   }
@@ -512,8 +528,10 @@ export class TreeWorld {
     // Pause when not visible: saves battery
     this.observer = new IntersectionObserver(([e]) => {
       this.visible = e.isIntersecting;
-      if (this.visible) this.start();
-      else this.stop();
+      if (this.visible) {
+        this.resize();
+        this.start();
+      } else this.stop();
     });
     this.observer.observe(this.canvas);
     const onVis = () => (document.hidden ? this.stop() : this.visible && this.start());
@@ -522,11 +540,21 @@ export class TreeWorld {
     this.start();
   }
 
+  private readonly toonMats = new Map<number, THREE.MeshToonMaterial>();
+
   // ====== Materials helpers ====== //
   private toon(
     color: number,
-    extra: Partial<THREE.MeshToonMaterialParameters> = {},
+    extra?: Partial<THREE.MeshToonMaterialParameters>,
   ): THREE.MeshToonMaterial {
+    if (!extra) {
+      let m = this.toonMats.get(color);
+      if (!m) {
+        m = new THREE.MeshToonMaterial({ color, gradientMap: this.gradient });
+        this.toonMats.set(color, m);
+      }
+      return m;
+    }
     return new THREE.MeshToonMaterial({ color, gradientMap: this.gradient, ...extra });
   }
 
@@ -574,7 +602,8 @@ export class TreeWorld {
   /** Glow of a light source: a flat sprite, replaced by the bloom in the rich mode */
   private halo(color: number, size: number, opacity = 1): THREE.Sprite {
     const s = this.glow(color, size, opacity);
-    if (this.realLights) s.layers.set(HIDDEN_LAYER);
+    this.halos.push(s);
+    if (this.composer) s.layers.set(HIDDEN_LAYER);
     return s;
   }
 
@@ -625,6 +654,8 @@ export class TreeWorld {
  }`,
       }),
     );
+    sky.matrixAutoUpdate = false;
+    sky.updateMatrix();
     this.scene.add(sky);
 
     this.buildStars();
@@ -857,6 +888,8 @@ export class TreeWorld {
     });
     const stars = new THREE.Points(geo, this.starMat);
     stars.frustumCulled = false;
+    stars.matrixAutoUpdate = false;
+    stars.updateMatrix();
     this.scene.add(stars);
     this.staticAnimated.push({ update: (t) => (this.starMat.uniforms['time'].value = t) });
   }
@@ -879,22 +912,30 @@ export class TreeWorld {
   private buildGround(): void {
     // Uneven snowy ground with drifts, outlined like the models
     const ground = new THREE.Mesh(terrainGeometry(), this.snowMat(0xe6ebfb));
-    ground.add(new THREE.Mesh(ground.geometry, terrainOutline()));
+    const groundOutline = new THREE.Mesh(ground.geometry, terrainOutline());
+    ground.matrixAutoUpdate = false;
+    ground.updateMatrix();
+    groundOutline.matrixAutoUpdate = false;
+    groundOutline.updateMatrix();
+    ground.add(groundOutline);
     this.scene.add(ground);
 
     // Cobblestone ring around the podium: colour + height (bevelled stones,
-    // deep joints, snow in the joints) -> normal map for real relief
-    const size = 1024;
+    // deep joints, snow in the joints) -> normal map for real relief (512px saves 4x build/VRAM)
+    const logical = 1024;
+    const size = 512;
     const color = document.createElement('canvas');
     const height = document.createElement('canvas');
     color.width = color.height = height.width = height.height = size;
     const cc = color.getContext('2d')!;
     const hc = height.getContext('2d')!;
+    cc.scale(size / logical, size / logical);
+    hc.scale(size / logical, size / logical);
     cc.fillStyle = '#b9bedb';
-    cc.fillRect(0, 0, size, size);
+    cc.fillRect(0, 0, logical, logical);
     hc.fillStyle = '#000';
-    hc.fillRect(0, 0, size, size);
-    const half = size / 2;
+    hc.fillRect(0, 0, logical, logical);
+    const half = logical / 2;
     for (let r = 280; r < 512; r += 36) {
       const n = Math.round((2 * Math.PI * r) / 44);
       for (let k = 0; k < n; k++) {
@@ -974,6 +1015,8 @@ export class TreeWorld {
     );
     plaza.rotation.x = -Math.PI / 2;
     plaza.position.y = 0.01;
+    plaza.matrixAutoUpdate = false;
+    plaza.updateMatrix();
     this.scene.add(plaza);
   }
 
@@ -1018,37 +1061,36 @@ export class TreeWorld {
       }
       return this.toon(0xffffff, { map, normalMap });
     };
-    const top = this.toon(0x8f93b8);
-    const low = new THREE.Mesh(new THREE.CylinderGeometry(3.0, 3.1, 0.28, 64), [
+    const topMat = this.toon(0x8f93b8);
+    const lowWall = new THREE.Mesh(
+      new THREE.CylinderGeometry(3.0, 3.1, 0.28, 64, 1, true),
       blocks(5),
-      top,
-      top,
-    ]);
-    low.position.y = 0.14;
-    const high = new THREE.Mesh(new THREE.CylinderGeometry(2.45, 2.55, 0.28, 64), [
+    );
+    lowWall.position.y = 0.14;
+    const lowTop = new THREE.Mesh(new THREE.CircleGeometry(3.0, 64), topMat);
+    lowTop.rotation.x = -Math.PI / 2;
+    lowTop.position.y = 0.28;
+    const highWall = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.45, 2.55, 0.28, 64, 1, true),
       blocks(4),
-      top,
-      top,
-    ]);
-    high.position.y = 0.42;
-    const snow = new THREE.Mesh(new THREE.CylinderGeometry(2.38, 2.38, 0.06, 48), this.snowMat());
+    );
+    highWall.position.y = 0.42;
+    const highTop = new THREE.Mesh(new THREE.CircleGeometry(2.45, 64), topMat);
+    highTop.rotation.x = -Math.PI / 2;
+    highTop.position.y = 0.56;
+    const snowMat = this.snowMat();
+    const snow = new THREE.Mesh(new THREE.CylinderGeometry(2.38, 2.38, 0.06, 48), snowMat);
     snow.position.y = 0.58;
     const snowLow = new THREE.Mesh(
       new THREE.CylinderGeometry(2.92, 2.92, 0.04, 48, 1, false),
-      this.snowMat(),
+      snowMat,
     );
     snowLow.position.y = 0.29;
-    this.scene.add(low, high, snow, snowLow);
+    this.scene.add(lowWall, lowTop, highWall, highTop, snow, snowLow);
+    this.staticRoots.push(lowWall, lowTop, highWall, highTop, snow, snowLow);
   }
 
-  /** All lanterns of the courtyard are one asset (lantern.ts) */
-  private readonly lanterns: Lanterns = lanternFactory({
-    toon: (c, e) => this.toon(c, e),
-    snow: () => this.snowMat(),
-    glow: (c, sz, o) => this.glow(c, sz, o),
-    light: () => (this.realLights ? this.lampLight() : null),
-    bloom: this.bloom,
-  });
+  /** All lanterns of the courtyard are one asset (lantern.ts, built in constructor) */
   private fenceBulbs?: THREE.InstancedMesh;
 
   private buildFence(): void {
@@ -1129,7 +1171,7 @@ export class TreeWorld {
 
     // Festive garland on the fence (shown from level 5)
     const bulbs = new THREE.InstancedMesh(
-      new THREE.SphereGeometry(0.06, 8, 6),
+      new THREE.SphereGeometry(0.06, 5, 4),
       new THREE.MeshBasicMaterial({ color: 0xffffff }),
       bulbPositions.length,
     );
@@ -1139,6 +1181,8 @@ export class TreeWorld {
       bulbs.setMatrixAt(i, m.makeTranslation(p.x, p.y, p.z));
       bulbs.setColorAt(i, emit(colors[i % colors.length], this.bloom));
     });
+    bulbs.matrixAutoUpdate = false;
+    bulbs.updateMatrix();
     bulbs.visible = false;
     this.fenceBulbs = bulbs;
     this.scene.add(bulbs);
@@ -1198,7 +1242,11 @@ export class TreeWorld {
       this.glowTex,
       new THREE.Vector3(0, 2.6, 3.4),
       this.bloom,
+      this.camera.fov,
+      this.snowMatUniforms['time'],
+      this.snowMatUniforms['scale'],
     );
+    this.halos.push(this.fringe.haloCloud);
     // The garland changes and blinks: never merged
     this.fringe.group.userData['noBake'] = true;
     cabin.group.add(this.fringe.group);
@@ -1237,7 +1285,10 @@ export class TreeWorld {
       new THREE.Vector3(Math.cos(a + 0.03) * 7.45, 0, Math.sin(a + 0.03) * 7.45),
     ];
     path.forEach((p) => (p.y = terrainHeight(p.x, p.z)));
-    this.scene.add(buildFootprints(path));
+    const footprints = buildFootprints(path);
+    footprints.matrixAutoUpdate = false;
+    footprints.updateMatrix();
+    this.scene.add(footprints);
   }
 
   private buildForest(): void {
@@ -1275,8 +1326,13 @@ export class TreeWorld {
     meshes.forEach(({ geometry, material }, k) => {
       const inst = new THREE.InstancedMesh(geometry, material, placed[k].length);
       placed[k].forEach((m, j) => inst.setMatrixAt(j, m));
+      inst.matrixAutoUpdate = false;
+      inst.updateMatrix();
       // Thinner lines for the background forest
-      this.scene.add(inst, instancedOutline(inst, 0.0024));
+      const hull = instancedOutline(inst, 0.0024);
+      hull.matrixAutoUpdate = false;
+      hull.updateMatrix();
+      this.scene.add(inst, hull);
     });
 
     // Snow piles, rocks and the bench around the courtyard
@@ -1497,6 +1553,8 @@ export class TreeWorld {
     geo.computeVertexNormals();
     const mountains = new THREE.Mesh(geo, this.toon(0xffffff, { vertexColors: true, fog: false }));
     mountains.frustumCulled = false;
+    mountains.matrixAutoUpdate = false;
+    mountains.updateMatrix();
     this.mountains = { geo, night: new Float32Array(col), day: new Float32Array(day) };
     this.mountainDay = -1;
     this.scene.add(mountains);
@@ -1509,6 +1567,10 @@ export class TreeWorld {
       toon: (c, e) => this.toon(c, e),
       hull: (m, t, smooth) => this.hull(m, t, smooth),
       snow: () => this.snowMat(),
+    });
+    this.treeGroup.traverse((o) => {
+      o.matrixAutoUpdate = false;
+      o.updateMatrix();
     });
     this.scene.add(this.treeGroup);
     this.buildGlitter();
@@ -1551,6 +1613,8 @@ export class TreeWorld {
       }
     }
     this.glitter = buildGlitter(spots, this.pixelRatio);
+    this.glitter.points.matrixAutoUpdate = false;
+    this.glitter.points.updateMatrix();
     this.scene.add(this.glitter.points);
     this.staticAnimated.push(this.glitter);
   }
@@ -1613,6 +1677,7 @@ export class TreeWorld {
     // count stays what it was, but not below zero for the clear sky
     const fade = TreeWorld.FLAKE_FADE;
     const shown = now.count + (fade / 2) * Math.min(1, now.count / fade);
+    this.snow.visible = shown > 0.5;
     this.snow.geometry.setDrawRange(0, Math.min(max, Math.ceil(shown)));
     this.snowMatUniforms['shown'].value = shown;
     this.snowMatUniforms['size'].value = now.size;
@@ -1754,7 +1819,7 @@ export class TreeWorld {
             p.x = mod(p.x + 13.0 - 0.08 * cos(time + order) + drift * (0.7 + mod(order, 3.0) * 0.3), 26.0) - 13.0;
             vec4 mv = modelViewMatrix * vec4(p, 1.0);
             gl_Position = projectionMatrix * mv;
-            gl_PointSize = size * flake.x * scale / max(-mv.z, 0.5);
+            gl_PointSize = min(size * flake.x * scale / max(-mv.z, 0.5), 0.11 * scale);
             vKind = flake.z;
             // Crystals spin slowly, each its own way
             float a = flake.y + time * (0.5 + fract(flake.y * 3.7)) * (fract(flake.y * 1.3) > 0.5 ? 1.0 : -1.0);
@@ -1765,6 +1830,7 @@ export class TreeWorld {
             if (flake.z > 0.5) vAlpha *= 0.55 + 0.45 * smoothstep(5.0, 16.0, gl_PointSize);
             // The weather changes: the last flakes of the count fade in / out
             vAlpha *= clamp((shown - order) / ${TreeWorld.FLAKE_FADE.toFixed(1)}, 0.0, 1.0);
+            if (vAlpha < 0.01) gl_PointSize = 0.0;
           }`,
         fragmentShader: `
           uniform sampler2D map;
@@ -1785,6 +1851,8 @@ export class TreeWorld {
       }),
     );
     this.snow.frustumCulled = false;
+    this.snow.matrixAutoUpdate = false;
+    this.snow.updateMatrix();
     geo.setDrawRange(0, TreeWorld.SNOWFALL[1].count);
     this.scene.add(this.snow);
   }
@@ -1799,7 +1867,7 @@ export class TreeWorld {
   private ballSlots(): BallSlot[] {
     const BALL_R = 0.25;
     const perTier: BallSlot[][] = [];
-    TIERS.forEach(([bottom, , radius], t) => {
+    TIERS.forEach(([, , radius], t) => {
       // Not under the lowest tier (the podium is right below)
       if (t === 0) return;
       // As many as fit side by side with a little air between the balls
@@ -1807,7 +1875,7 @@ export class TreeWorld {
       const list: BallSlot[] = [];
       for (let k = 0; k < count; k++) {
         const a = (k / count) * Math.PI * 2 + t * 1.13;
-        const tip = this.branchTip(bottom, a);
+        const tip = treeBranchTip(t, a);
         if (!tip) continue;
         const top = new THREE.Vector3(
           Math.cos(tip.a) * (tip.r - 0.06),
@@ -1815,7 +1883,7 @@ export class TreeWorld {
           Math.sin(tip.a) * (tip.r - 0.06),
         );
         const ballY = top.y - 0.42;
-        const surface = this.surfaceRadius(ballY, tip.a);
+        const surface = treeRadiusAt(ballY, tip.a);
         const r = Math.max(tip.r - 0.06, surface + BALL_R * 0.85);
         const ball = new THREE.Vector3(Math.cos(tip.a) * r, ballY, Math.sin(tip.a) * r);
         list.push({ top, ball });
@@ -1845,48 +1913,6 @@ export class TreeWorld {
       });
     }
     return slots;
-  }
-
-  /** Radius of the tree surface at height y towards angle a (ray from outside) */
-  private surfaceRadius(y: number, a: number): number {
-    if (!this.treeGroup) return treeRadius(y);
-    const ray = new THREE.Raycaster();
-    ray.set(
-      new THREE.Vector3(Math.cos(a) * 6, y, Math.sin(a) * 6),
-      new THREE.Vector3(-Math.cos(a), 0, -Math.sin(a)),
-    );
-    const hit = ray
-      .intersectObject(this.treeGroup, true)
-      .find((h) => !((h.object as THREE.Mesh).material instanceof THREE.ShaderMaterial));
-    return hit ? Math.hypot(hit.point.x, hit.point.z) : treeRadius(y);
-  }
-
-  /** The most sticking-out branch tip near angle a at the rim of a tier (y = tier bottom) */
-  private branchTip(bottom: number, a: number): { r: number; a: number; y: number } | null {
-    if (!this.treeGroup) {
-      const r = treeRadius(bottom + 0.05);
-      return r < 0.3 ? null : { r, a, y: bottom };
-    }
-    this.treeGroup.updateMatrixWorld(true);
-    const ray = new THREE.Raycaster();
-    let best: { r: number; a: number; y: number } | null = null;
-    for (const da of [-0.12, -0.06, 0, 0.06, 0.12]) {
-      for (const dy of [0.02, 0.1, 0.18]) {
-        const aa = a + da;
-        const y = bottom + dy;
-        ray.set(
-          new THREE.Vector3(Math.cos(aa) * 6, y, Math.sin(aa) * 6),
-          new THREE.Vector3(-Math.cos(aa), 0, -Math.sin(aa)),
-        );
-        const hit = ray
-          .intersectObject(this.treeGroup, true)
-          .find((h) => !((h.object as THREE.Mesh).material instanceof THREE.ShaderMaterial));
-        if (!hit) continue;
-        const r = Math.hypot(hit.point.x, hit.point.z);
-        if (!best || r > best.r) best = { r, a: aa, y };
-      }
-    }
-    return best && best.r > 0.3 ? best : null;
   }
 
   private slotsCache?: BallSlot[];
@@ -1932,6 +1958,9 @@ export class TreeWorld {
   }
 
   private clear(): void {
+    for (let i = this.halos.length - 1; i >= 0; i--) {
+      if (this.halos[i].parent === this.dynamic) this.halos.splice(i, 1);
+    }
     this.dynamic.clear();
     this.clickables.length = 0;
     this.animated.length = 0;
@@ -2091,9 +2120,11 @@ export class TreeWorld {
     }
     const curve = new THREE.CatmullRomCurve3(points);
     const wire = new THREE.Mesh(
-      new THREE.TubeGeometry(curve, 200, 0.01, 4),
+      new THREE.TubeGeometry(curve, 160, 0.01, 4),
       new THREE.MeshBasicMaterial({ color: 0x0f3b26 }),
     );
+    wire.matrixAutoUpdate = false;
+    wire.updateMatrix();
     this.dynamic.add(wire);
 
     const count = 64;
@@ -2102,7 +2133,7 @@ export class TreeWorld {
     // One instanced mesh for the bulbs and (without the bloom) one point cloud for their
     // halos: it was a mesh and a sprite per bulb, up to 128 draw calls
     const bulbs = new THREE.InstancedMesh(
-      new THREE.SphereGeometry(0.045, 8, 6),
+      new THREE.SphereGeometry(0.045, 5, 4),
       new THREE.MeshBasicMaterial({ color: 0xffffff }),
       count,
     );
@@ -2125,9 +2156,18 @@ export class TreeWorld {
         halos.phase.push(k * 0.7);
       }
     }
+    bulbs.matrixAutoUpdate = false;
+    bulbs.updateMatrix();
     this.dynamic.add(bulbs);
-    // With the bloom the bulbs glow by themselves (halos are hidden there anyway)
-    if (!this.realLights && halos.pos.length) this.dynamic.add(this.haloCloud(halos, 0.45));
+    // With the bloom the bulbs glow by themselves; keep the halo cloud hidden until bloom is turned off
+    if (halos.pos.length) {
+      const cloud = this.haloCloud(halos, 0.45);
+      cloud.matrixAutoUpdate = false;
+      cloud.updateMatrix();
+      if (this.composer) cloud.layers.set(HIDDEN_LAYER);
+      this.halos.push(cloud);
+      this.dynamic.add(cloud);
+    }
   }
 
   /**
@@ -2279,9 +2319,11 @@ export class TreeWorld {
     // Track: two rails and sleepers
     const metal = this.toon(0x4a4f6a);
     for (const r of [R - 0.17, R + 0.17]) {
-      const rail = new THREE.Mesh(new THREE.TorusGeometry(r, 0.03, 4, 96), metal);
+      const rail = new THREE.Mesh(new THREE.TorusGeometry(r, 0.03, 4, 80), metal);
       rail.rotation.x = Math.PI / 2;
       rail.position.y = 0.07;
+      rail.matrixAutoUpdate = false;
+      rail.updateMatrix();
       this.dynamic.add(rail);
     }
     const sleepers = new THREE.InstancedMesh(
@@ -2299,6 +2341,8 @@ export class TreeWorld {
       );
       sleepers.setMatrixAt(k, m);
     }
+    sleepers.matrixAutoUpdate = false;
+    sleepers.updateMatrix();
     this.dynamic.add(sleepers);
 
     const kinds: ModelName[] = [
@@ -2920,7 +2964,10 @@ export class TreeWorld {
         m.emissiveIntensity = lampsOn ? this.bloom * 0.85 : 1;
       } else m.color.copy(lampsOn ? emit(0xffd27a, this.bloom * 0.85) : new THREE.Color(0x1c1a33));
     });
-    this.cabinLights.forEach((l) => (l.material.opacity = lampsOn ? 0.7 : 0));
+    this.cabinLights.forEach((l) => {
+      l.visible = lampsOn;
+      l.material.opacity = lampsOn ? 0.7 : 0;
+    });
     this.windowLights.forEach((l) => (l.intensity = lampsOn ? WINDOW_LIGHT : 0));
   }
 
@@ -2940,44 +2987,72 @@ export class TreeWorld {
       { start: 5.6, length: 1.7, radius: 55, base: 11.8, height: 18.4, tilt: -0.015, speed: 0.9 },
       { start: 3.6, length: 1.1, radius: 49, base: 11, height: 16.1, tilt: 0.015, speed: -1.3 },
     ];
-    const SEG = 140;
-    const ROWS = 4;
+    const SEG = 56;
+    const ROWS = 2;
 
     ribbons.forEach((rb, i) => {
       const geo = new THREE.PlaneGeometry(1, 1, SEG, ROWS);
       const pos = geo.attributes['position'] as THREE.BufferAttribute;
       // u along the ribbon (0..1), v from the bottom (0) to the top (1)
       const uv = new Float32Array(pos.count * 2);
+      const ribbonParam = new Float32Array(pos.count * 2);
       const fade = new Float32Array(pos.count);
       for (let k = 0; k < pos.count; k++) {
         const u = pos.getX(k) + 0.5;
         const v = pos.getY(k) + 0.5;
         uv[k * 2] = u * rb.length * 1.6;
         uv[k * 2 + 1] = v;
+        ribbonParam[k * 2] = u;
+        ribbonParam[k * 2 + 1] = v;
         // The ends fade out softly; brightness varies along the ribbon
         const ends = Math.sin(Math.PI * u) ** 0.8;
         const along = 0.55 + 0.45 * Math.sin(u * 9 + i * 2) * Math.sin(u * 3.7 + i);
         fade[k] = Math.min(1, 1.25 * ends * Math.max(0.2, along));
       }
       geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+      geo.setAttribute('ribbonUv', new THREE.BufferAttribute(ribbonParam, 2));
       geo.setAttribute('fade', new THREE.BufferAttribute(fade, 1));
-      const base = Float32Array.from(pos.array as Float32Array);
 
-      // Rays are drawn in the shader: curtains of very different width (wide
-      // soft bands, narrow bright streaks, dark gaps), each of its own height;
-      // a bright green lower edge fading up into pink and violet
+      // Rays and ribbon sway are computed completely on the GPU (zero CPU vertex updates)
       const mat = new THREE.ShaderMaterial({
         transparent: true,
         blending: THREE.AdditiveBlending,
         side: THREE.DoubleSide,
         depthWrite: false,
-        uniforms: { time: { value: 0 }, opacity: { value: 1 }, seed: { value: i * 7.31 + 1 } },
+        uniforms: {
+          time: { value: 0 },
+          rawTime: { value: 0 },
+          opacity: { value: 1 },
+          seed: { value: i * 7.31 + 1 },
+          idx: { value: i },
+          rbStart: { value: rb.start },
+          rbLen: { value: rb.length },
+          rbRad: { value: rb.radius },
+          rbBase: { value: rb.base },
+          rbHeight: { value: rb.height },
+          rbSpeed: { value: rb.speed },
+        },
         vertexShader: `
           attribute float fade;
+          attribute vec2 ribbonUv;
+          uniform float rawTime; uniform float idx;
+          uniform float rbStart; uniform float rbLen; uniform float rbRad;
+          uniform float rbBase; uniform float rbHeight; uniform float rbSpeed;
           varying vec2 vUv; varying float vFade;
           void main() {
             vUv = uv; vFade = fade;
-            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+            float u = ribbonUv.x;
+            float v = ribbonUv.y;
+            float a = rbStart + u * rbLen;
+            float fold = 1.0 + 0.07 * sin(a * 7.0 + rawTime * 0.25 * rbSpeed + idx)
+                             + 0.035 * sin(a * 19.0 - rawTime * 0.4 * rbSpeed);
+            float r = rbRad * fold;
+            float bottom = rbBase + 0.7 * sin(a * 4.0 + rawTime * 0.2 + idx)
+                                  + 0.3 * sin(a * 11.0 - rawTime * 0.3);
+            float top = rbHeight * (0.55 + 0.45 * (0.5 + 0.5 * sin(a * 6.0 + rawTime * 0.15 + idx * 3.0))
+                                                * (0.6 + 0.4 * sin(a * 17.0 + idx)));
+            vec3 p = vec3(cos(a) * r, bottom + v * top, sin(a) * r);
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
           }`,
         fragmentShader: `
           uniform float time; uniform float opacity; uniform float seed;
@@ -2995,10 +3070,11 @@ export class TreeWorld {
             x += v * 0.25 * (noise(x * 0.7 + seed) - 0.5);
             float wide = noise(x * 0.55 + time * 0.02);
             float mid = noise(x * 1.9 - time * 0.035 + 11.0);
-            float fine = noise(x * 6.5 + time * 0.06 + 23.0);
-            float streak = noise(x * 17.0 - time * 0.05 + 5.0);
             // Curtains: where the wide and middle waves meet; gaps between them
             float curtain = smoothstep(0.28, 0.72, wide * 0.6 + mid * 0.4);
+            if (curtain * vFade < 0.01) discard;
+            float fine = noise(x * 6.5 + time * 0.06 + 23.0);
+            float streak = noise(x * 17.0 - time * 0.05 + 5.0);
             float ray = curtain * (0.3 + 0.45 * fine + 0.25 * streak * streak);
             // A few narrow bright pillars standing out
             ray += smoothstep(0.78, 0.98, fine) * smoothstep(0.3, 0.6, wide) * 0.5;
@@ -3027,47 +3103,19 @@ export class TreeWorld {
       const mesh = new THREE.Mesh(geo, mat);
       mesh.rotation.z = rb.tilt;
       mesh.frustumCulled = false;
+      mesh.matrixAutoUpdate = false;
+      mesh.updateMatrix();
       this.levelGroup.add(mesh);
 
-      // Shape: arc around the courtyard with folds, a wavy bottom and a ragged
-      // top of varying height; everything sways slowly
-      const shape = (t: number) => {
-        for (let k = 0; k < pos.count; k++) {
-          const u = base[k * 3] + 0.5;
-          const v = base[k * 3 + 1] + 0.5;
-          const a = rb.start + u * rb.length;
-          const fold =
-            1 +
-            0.07 * Math.sin(a * 7 + t * 0.25 * rb.speed + i) +
-            0.035 * Math.sin(a * 19 - t * 0.4 * rb.speed);
-          const r = rb.radius * fold;
-          // Gentle waves of the lower edge: never dips behind the trees
-          const bottom =
-            rb.base + 0.7 * Math.sin(a * 4 + t * 0.2 + i) + 0.3 * Math.sin(a * 11 - t * 0.3);
-          const top =
-            rb.height *
-            (0.55 +
-              0.45 *
-                (0.5 + 0.5 * Math.sin(a * 6 + t * 0.15 + i * 3)) *
-                (0.6 + 0.4 * Math.sin(a * 17 + i)));
-          pos.setXYZ(k, Math.cos(a) * r, bottom + v * top, Math.sin(a) * r);
-        }
-        pos.needsUpdate = true;
-      };
-      shape(0);
-
-      let last = -1;
       this.animated.push({
         update: (t) => {
+          const vis = this.skyClear > 0.1;
+          mesh.visible = vis;
+          if (!vis) return;
+          mat.uniforms['rawTime'].value = t;
           mat.uniforms['time'].value = t * rb.speed;
           mat.uniforms['opacity'].value =
             (0.85 + 0.15 * Math.sin(t * 0.45 + i * 1.7)) * Math.min(1, this.skyClear * 1.4);
-          mesh.visible = this.skyClear > 0.1;
-          // Reshape ~15 times a second: smooth enough for slow waves, cheap
-          if (t - last > 0.066) {
-            last = t;
-            shape(t);
-          }
         },
       });
     });
@@ -3108,9 +3156,10 @@ export class TreeWorld {
       this.velocity = 0;
     };
     const move = (e: PointerEvent) => {
-      if (e.pointerType === 'mouse') {
+      if (CAN_HOVER && e.pointerType === 'mouse') {
         const inside = e.target === this.canvas;
         this.mouse = inside ? { x: e.clientX, y: e.clientY } : null;
+        this.mouseDirty = inside;
         if (inside) this.start();
         else if (this.canvas.style.cursor) this.canvas.style.cursor = '';
       }
@@ -3155,8 +3204,13 @@ export class TreeWorld {
       this.zoomBy(e.deltaY * 0.0015);
     };
 
+    const onScroll = () => (this.canvasRect = undefined);
+    window.addEventListener('scroll', onScroll, { passive: true, capture: true });
+    this.cleanup.push(() => window.removeEventListener('scroll', onScroll, { capture: true }));
+
     const leave = () => {
       this.mouse = null;
+      this.mouseDirty = false;
       this.canvas.style.cursor = '';
     };
     this.canvas.addEventListener('pointerdown', down);
@@ -3176,19 +3230,27 @@ export class TreeWorld {
   }
 
   private readonly ray = new THREE.Raycaster();
+  private readonly ndc = new THREE.Vector2();
+  private readonly camTarget = new THREE.Vector3();
+  private readonly scaleTmp = new THREE.Vector3();
+  private readonly clickablePool: THREE.Object3D[] = [];
+  private canvasRect?: DOMRect;
+  private mouseDirty = false;
+  private lastPickAzimuth = NaN;
+  private lastPickZoom = NaN;
 
   /** What can be tapped under the point of the screen (the same rules as a tap) */
   private pick(x: number, y: number): THREE.Object3D | null {
-    const rect = this.canvas.getBoundingClientRect();
-    const ndc = new THREE.Vector2(
-      ((x - rect.left) / rect.width) * 2 - 1,
-      -((y - rect.top) / rect.height) * 2 + 1,
-    );
-    this.ray.setFromCamera(ndc, this.camera);
+    const rect = (this.canvasRect ??= this.canvas.getBoundingClientRect());
+    if (!rect.width || !rect.height) return null;
+    this.ndc.set(((x - rect.left) / rect.width) * 2 - 1, -((y - rect.top) / rect.height) * 2 + 1);
+    this.ray.setFromCamera(this.ndc, this.camera);
     const shown = (o: THREE.Object3D | null): boolean => !o || (o.visible && shown(o.parent));
-    const hit = this.ray
-      .intersectObjects([...this.clickables, ...this.staticClickables], false)
-      .find((h) => shown(h.object.parent));
+    const pool = this.clickablePool;
+    pool.length = 0;
+    for (let i = 0; i < this.clickables.length; i++) pool.push(this.clickables[i]);
+    for (let i = 0; i < this.staticClickables.length; i++) pool.push(this.staticClickables[i]);
+    const hit = this.ray.intersectObjects(pool, false).find((h) => shown(h.object.parent));
     const data = hit?.object.userData;
     // Places in the courtyard answer only in the "decorate" mode (or when a figure stands there)
     if (!data || (data['kind'] === 'pad' && !(this.decorMode || data['item']))) return null;
@@ -3209,11 +3271,24 @@ export class TreeWorld {
   }
 
   private updateReactions(dt: number): void {
-    // Hover: what is under the mouse now (the camera turns by itself, so every frame)
-    const hit = this.mouse && !this.dragging ? this.pick(this.mouse.x, this.mouse.y) : null;
-    const hovered = this.reactTarget(hit);
-    if (this.mouse) this.canvas.style.cursor = hit ? 'pointer' : '';
-    this.hovered = hovered;
+    // Hover: raycast only when mouse moved or camera moved
+    if (this.mouse && !this.dragging) {
+      if (
+        this.mouseDirty ||
+        Math.abs(this.azimuth - this.lastPickAzimuth) > 1e-4 ||
+        Math.abs(this.zoom - this.lastPickZoom) > 1e-4 ||
+        this.focusTo === 1
+      ) {
+        this.mouseDirty = false;
+        this.lastPickAzimuth = this.azimuth;
+        this.lastPickZoom = this.zoom;
+        const hit = this.pick(this.mouse.x, this.mouse.y);
+        this.hovered = this.reactTarget(hit);
+        this.canvas.style.cursor = hit ? 'pointer' : '';
+      }
+    } else if (this.hovered) {
+      this.hovered = null;
+    }
     for (const target of [this.hovered, this.pressed]) {
       if (target && !this.springs.has(target)) {
         const owner = this.reactOwner(target);
@@ -3237,25 +3312,31 @@ export class TreeWorld {
 
   /** The hit object that names this target (for its strength) */
   private reactOwner(target: THREE.Object3D): THREE.Object3D | undefined {
-    return [...this.clickables, ...this.staticClickables].find(
-      (h) => h.userData['react'] === target,
-    );
+    for (let i = 0; i < this.clickables.length; i++) {
+      if (this.clickables[i].userData['react'] === target) return this.clickables[i];
+    }
+    for (let i = 0; i < this.staticClickables.length; i++) {
+      if (this.staticClickables[i].userData['react'] === target) return this.staticClickables[i];
+    }
+    return undefined;
   }
 
   /** Scales the reacting objects for this frame only: their own animations keep their scale */
   private applyReactions(): void {
+    if (!this.springs.size) return;
     this.springs.forEach((s, target) => {
       if (!target.parent) return;
       this.savedScales.push([target, target.scale.clone()]);
       // Pressed: squashed down and a bit wider; hovered: simply bigger
       const squash = s.k < 0 ? -s.k : 0;
       target.scale.multiply(
-        new THREE.Vector3(1 + s.k + squash * 1.4, 1 + s.k, 1 + s.k + squash * 1.4),
+        this.scaleTmp.set(1 + s.k + squash * 1.4, 1 + s.k, 1 + s.k + squash * 1.4),
       );
     });
   }
 
   private restoreReactions(): void {
+    if (!this.savedScales.length) return;
     for (const [target, scale] of this.savedScales) target.scale.copy(scale);
     this.savedScales.length = 0;
   }
@@ -3279,6 +3360,7 @@ export class TreeWorld {
 
   // ====== Loop ====== //
   private resize(): void {
+    this.canvasRect = undefined;
     const w = this.canvas.clientWidth;
     const h = this.canvas.clientHeight;
     if (!w || !h) return;
@@ -3319,7 +3401,7 @@ export class TreeWorld {
     const d = lerp(lerp(ZOOM_NEAR.distance, ZOOM_FAR.distance, z), this.focusDist, b);
     const e = lerp(lerp(ZOOM_NEAR.elevation, ZOOM_FAR.elevation, z), this.focusElev, b);
     const ty = lerp(ZOOM_NEAR.target, ZOOM_FAR.target, z);
-    const target = new THREE.Vector3(0, ty, 0).lerp(this.focusTarget, b);
+    const target = this.camTarget.set(0, ty, 0).lerp(this.focusTarget, b);
     this.camera.position.set(
       target.x + Math.sin(this.azimuth) * Math.cos(e) * d,
       target.y + Math.sin(e) * d,
@@ -3337,16 +3419,30 @@ export class TreeWorld {
     this.camera.lookAt(target);
   }
 
+  private lastDrawNow = 0;
+
+  setPaused(paused: boolean): void {
+    if (this.paused === paused) return;
+    this.paused = paused;
+    if (paused) this.stop();
+    else this.start();
+  }
+
   private start(): void {
-    if (!this.live || this.running || !this.visible || document.hidden) return;
+    if (!this.live || this.running || this.paused || !this.visible || document.hidden) return;
     this.running = true;
     this.clock.getDelta();
     this.perfLast = 0;
+    this.perfSince = 0;
+    this.perfGaps.length = 0;
+    this.perfFastStreak = 0;
+    this.lastDrawNow = 0;
     const loop = (now: number) => {
       if (!this.running) return;
       this.frame = requestAnimationFrame(loop);
-      // A weak phone: every other display frame (30 fps is smooth enough for this scene)
-      if (this.halfRate && (this.skipFrame = !this.skipFrame)) return;
+      // A weak phone: cap at ~30 fps regardless of 60/90/120 Hz display refresh rate
+      if (this.halfRate && this.lastDrawNow && now - this.lastDrawNow < 28) return;
+      this.lastDrawNow = now;
       if (this.hud) this.renderer.info.reset();
       this.tick();
       this.watchPerf(now);
@@ -3364,40 +3460,179 @@ export class TreeWorld {
   /** Resolution of the bloom relative to the frame */
   private bloomScale = 1;
   private halfRate = false;
-  private skipFrame = false;
+  private readonly startSamples: number;
   private perfLast = 0;
-  private perfWarmup = 2;
+  private perfSince = 0;
+  private perfWarmupUntil = 0;
+  private perfUpgradeAfter = 0;
+  private perfLastUpgradeAt = 0;
+  private perfLastDowngradeAt = 0;
+  private perfUpgradeBackoffMs = 6000;
+  private perfFastStreak = 0;
   private readonly perfGaps: number[] = [];
 
+  private setupComposer(samples: number): void {
+    this.disposeComposer();
+    // Bloom: the frame is drawn into a buffer that keeps colours brighter than
+    // white, everything above the threshold is blurred and added on top.
+    // Mobile TBDR GPUs pay heavily for 4x MSAA on HalfFloat buffers: use 2x on touch devices.
+    const target = new THREE.WebGLRenderTarget(1, 1, {
+      type: THREE.HalfFloatType,
+      samples,
+    });
+    this.renderTarget = target;
+    this.composer = new EffectComposer(this.renderer, target);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.6, 0.45, 1.0);
+    // The glow can be blurred at a lower resolution than the frame (see watchPerf)
+    const bloomSize = bloom.setSize.bind(bloom);
+    bloom.setSize = (w: number, h: number) =>
+      bloomSize(
+        Math.max(1, Math.round(w * this.bloomScale)),
+        Math.max(1, Math.round(h * this.bloomScale)),
+      );
+    bloom.strength = this.daylight.bloom;
+    bloom.threshold = 1 + (1 - this.daylight.dark) * 0.35;
+    this.bloomPass = bloom;
+    this.outputPass = new OutputPass();
+    this.composer.addPass(bloom);
+    this.composer.addPass(this.outputPass);
+    for (let i = 0; i < this.halos.length; i++) this.halos[i].layers.set(HIDDEN_LAYER);
+  }
+
+  private disposeComposer(): void {
+    this.bloomPass?.dispose();
+    this.outputPass?.dispose();
+    this.composer?.dispose();
+    this.composer = undefined;
+    this.bloomPass = undefined;
+    this.outputPass = undefined;
+    this.renderTarget = undefined;
+  }
+
   /**
-   * Watches the real frame rate and, when the device can't keep up, gives up what is
-   * least visible first: the bloom is blurred at half the resolution (it is a blur
-   * anyway), then the scene goes to 30 fps, and only then the resolution goes down a
-   * little (not below 1.25x: lower, the outlines and the snow look pixelated).
-   * The median of a window of frames ignores single hiccups (a model loading, GC).
-   * Only down: going back up and down again would make the picture "breathe".
+   * Watches the real frame rate and steps quality along a reversible ladder:
+   * downgrades on slow windows (half-res bloom -> drop MSAA -> 30 fps -> flat halo
+   * sprites -> lower pixel ratio) and restores steps back up once sustained headroom
+   * returns (with hysteresis and exponential backoff against oscillation).
    */
   private watchPerf(now: number): void {
     const gap = now - this.perfLast;
     this.perfLast = now;
-    if (gap <= 0 || gap > 250) return; // paused, or the tab was in the background
+    if (gap <= 0 || gap > 1000) return; // paused, or the tab was in the background
+    if (!this.perfWarmupUntil) this.perfWarmupUntil = now + 2000;
+    if (now < this.perfWarmupUntil) return;
+    if (!this.perfSince) this.perfSince = now;
     this.perfGaps.push(gap);
-    if (this.perfGaps.length < 60) return;
-    const median = this.perfGaps.sort((a, b) => a - b)[30];
+    if (this.perfGaps.length < 10 || now - this.perfSince < 1500) return;
+    this.perfGaps.sort((a, b) => a - b);
+    const median = this.perfGaps[Math.floor(this.perfGaps.length / 2)];
     this.perfGaps.length = 0;
-    if (this.perfWarmup > 0) {
-      // The first seconds: shaders finish compiling, models arrive
-      this.perfWarmup--;
+    this.perfSince = now;
+
+    const slow = this.halfRate ? median > 1000 / 24 : median > 1000 / 45;
+    if (slow) {
+      this.perfFastStreak = 0;
+      if (this.downgradeQuality()) {
+        if (this.perfLastUpgradeAt && now - this.perfLastUpgradeAt < 10_000) {
+          this.perfUpgradeBackoffMs = Math.min(120_000, this.perfUpgradeBackoffMs * 2);
+        }
+        this.perfLastDowngradeAt = now;
+        this.perfUpgradeAfter = now + this.perfUpgradeBackoffMs;
+      }
       return;
     }
-    const slow = this.halfRate ? median > 1000 / 24 : median > 1000 / 45;
-    if (!slow) return;
+
+    const fast = this.halfRate ? median <= 1000 / 27 : median <= 1000 / 54;
+    if (!fast || !this.canUpgradeQuality()) {
+      if (!fast) this.perfFastStreak = 0;
+      return;
+    }
+    if (now < this.perfUpgradeAfter) return;
+    if (this.perfLastDowngradeAt && now - this.perfLastDowngradeAt > 30_000) {
+      this.perfUpgradeBackoffMs = 6000;
+    }
+    if (++this.perfFastStreak < 2) return;
+    this.perfFastStreak = 0;
+    if (this.upgradeQuality()) {
+      this.perfLastUpgradeAt = now;
+      if (!this.canUpgradeQuality()) this.perfUpgradeBackoffMs = 6000;
+    }
+  }
+
+  private resetSamples(samples: number): void {
+    if (!this.composer) return;
+    this.renderTarget = new THREE.WebGLRenderTarget(1, 1, {
+      type: THREE.HalfFloatType,
+      samples,
+    });
+    this.composer.reset(this.renderTarget);
+    this.resize();
+  }
+
+  private downgradeQuality(): boolean {
     const floor = Math.min(MIN_PIXEL_RATIO, this.startRatio);
     if (this.bloomPass && this.bloomScale === 1) {
       this.bloomScale = 0.5;
       this.resize();
-    } else if (!this.halfRate) this.halfRate = true;
-    else if (this.pixelRatio > floor) this.setPixelRatio(Math.max(floor, this.pixelRatio - 0.25));
+      return true;
+    }
+    if (this.composer && this.renderTarget && this.renderTarget.samples > 0) {
+      this.resetSamples(0);
+      return true;
+    }
+    if (!this.halfRate) {
+      this.halfRate = true;
+      return true;
+    }
+    if (this.composer) {
+      this.disposeComposer();
+      this.bloomScale = 0;
+      for (let i = 0; i < this.halos.length; i++) this.halos[i].layers.set(0);
+      return true;
+    }
+    if (this.pixelRatio > floor) {
+      this.setPixelRatio(Math.max(floor, this.pixelRatio - 0.25));
+      return true;
+    }
+    return false;
+  }
+
+  private canUpgradeQuality(): boolean {
+    if (this.pixelRatio < this.startRatio) return true;
+    if (this.realLights && !this.composer) return true;
+    if (this.halfRate) return true;
+    if (this.composer && this.renderTarget && this.renderTarget.samples < this.startSamples) {
+      return true;
+    }
+    return !!(this.bloomPass && this.bloomScale < 1);
+  }
+
+  private upgradeQuality(): boolean {
+    if (this.pixelRatio < this.startRatio) {
+      this.setPixelRatio(Math.min(this.startRatio, this.pixelRatio + 0.25));
+      return true;
+    }
+    if (this.realLights && !this.composer) {
+      this.bloomScale = 0.5;
+      this.setupComposer(0);
+      this.resize();
+      return true;
+    }
+    if (this.halfRate) {
+      this.halfRate = false;
+      return true;
+    }
+    if (this.composer && this.renderTarget && this.renderTarget.samples < this.startSamples) {
+      this.resetSamples(this.startSamples);
+      return true;
+    }
+    if (this.bloomPass && this.bloomScale < 1) {
+      this.bloomScale = 1;
+      this.resize();
+      return true;
+    }
+    return false;
   }
 
   private startRatio = 1;
@@ -3484,7 +3719,7 @@ export class TreeWorld {
     this.disposed = true;
     this.version++;
     this.models.dispose();
-    this.composer?.dispose();
+    this.disposeComposer();
     this.stop();
     this.observer?.disconnect();
     this.cleanup.forEach((f) => f());
@@ -3502,32 +3737,26 @@ export class TreeWorld {
 /**
  * Real lantern lights cost a little on every pixel: weak devices keep the cheap
  * glow sprites. `?light=real` / `?light=simple` in the URL forces the choice.
+ * WebGL2 + EXT_color_buffer_float are checked on the renderer's own context.
  */
 function realLightsWanted(): boolean {
   const forced = new URLSearchParams(location.search).get('light');
   if (forced === 'real') return true;
   if (forced === 'simple') return false;
-  // The bloom needs a buffer for colours brighter than white
-  try {
-    const gl = document.createElement('canvas').getContext('webgl2');
-    if (!gl?.getExtension('EXT_color_buffer_float')) return false;
-  } catch {
-    return false;
-  }
   const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8;
   return (navigator.hardwareConcurrency ?? 4) >= 6 && memory >= 4;
 }
 
-/** Lower than this the outlines and the snow look pixelated on a phone (see watchPerf) */
-const MIN_PIXEL_RATIO = 1.25;
+/** Emergency floor when a weak phone struggles (starting resolution stays 1.5-1.75x) */
+const MIN_PIXEL_RATIO = 1.0;
 
 /**
  * Starting resolution. Phones have 2-3x screens; the toon scene with its outlines
- * looks sharp at 1.75x and costs much less than at 3x. Weak devices (the simple
- * light) start at 1.5x; the frame-rate watcher goes down a little if needed.
+ * looks sharp at 1.5x (1.75x on desktop with bloom) and saves mobile fill-rate vs 1.75-3x.
  */
 function initialPixelRatio(strong: boolean): number {
-  return Math.min(devicePixelRatio || 1, strong ? 1.75 : 1.5);
+  const mobile = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+  return Math.min(devicePixelRatio || 1, strong && !mobile ? 1.75 : 1.5);
 }
 
 /** Lets the browser draw a frame (the loading screen moves on) */

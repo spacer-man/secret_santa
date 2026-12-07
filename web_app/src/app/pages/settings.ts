@@ -1,4 +1,4 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, effect, inject, input, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import {
   AccountSummary,
@@ -15,6 +15,8 @@ import {
 } from '../core/api';
 import { I18n, Key } from '../core/i18n';
 import { Push } from '../core/push';
+import { Mascot } from '../core/mascot';
+import { SheetPages } from '../core/sheet-pages';
 import { Store } from '../core/store';
 import { Telegram } from '../core/telegram';
 import { IosSteps } from '../components/ios-steps';
@@ -209,6 +211,24 @@ const PUSH_HINT: Partial<Record<string, Key>> = {
     </section>
 
     <section class="card">
+      <h2>{{ i18n.dict.mascot.showGuide }}</h2>
+      <p class="muted small">{{ i18n.dict.mascot.guideHint }}</p>
+      <div class="row">
+        <button
+          class="choice"
+          [class.selected]="!mascot.hidden()"
+          (click)="mascot.setHidden(!mascot.hidden())"
+        >
+          {{ !mascot.hidden() ? '☑' : '☐' }}
+          {{ i18n.dict.mascot[!mascot.hidden() ? 'guideShown' : 'guideHidden'] }}
+        </button>
+        <button class="btn btn-secondary" (click)="mascot.sheetOpen.set(true)">
+          🎭 {{ i18n.dict.mascot.changeLook }}
+        </button>
+      </div>
+    </section>
+
+    <section class="card">
       <h2>{{ i18n.t('accountTitle') }}</h2>
       <h3>{{ i18n.t('sessionsTitle') }}</h3>
       <ul class="identities sessions">
@@ -276,10 +296,14 @@ export class SettingsPage {
   private readonly store = inject(Store);
   private readonly router = inject(Router);
   private readonly push = inject(Push);
+  private readonly sheets = inject(SheetPages);
+  protected readonly mascot = inject(Mascot);
 
   protected readonly kinds = KINDS;
   protected readonly kindLabel = KIND_LABEL;
   protected readonly sides = ['mine', 'other'] as const;
+  readonly active = input(true);
+
   protected readonly mergeRows: { key: Counted; label: Key }[] = [
     { key: 'wishes', label: 'mergeWishes' },
     { key: 'mandarins', label: 'mergeMandarins' },
@@ -316,8 +340,11 @@ export class SettingsPage {
   });
 
   constructor() {
-    this.push.refresh(this.store.config()?.vapid_public_key);
-    void this.loadSessions();
+    effect(() => {
+      if (!this.active()) return;
+      this.push.refresh(this.store.config()?.vapid_public_key);
+      void this.loadSessions();
+    });
   }
 
   protected linked(kind: IdentityKind): boolean {
@@ -562,6 +589,7 @@ export class SettingsPage {
   protected async deleteAccount(): Promise<void> {
     if (!(await this.save(() => this.api.deleteAccount()))) return;
     await this.push.disable().catch(() => {});
+    await this.sheets.close(true);
     this.router.navigateByUrl('/deleted');
   }
 
@@ -570,6 +598,7 @@ export class SettingsPage {
     await this.api.logout();
     this.store.me.set(null);
     this.store.gift.set(null);
+    await this.sheets.close(true);
     this.router.navigateByUrl('/login');
   }
 }

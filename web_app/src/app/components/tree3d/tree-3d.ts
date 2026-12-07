@@ -183,6 +183,8 @@ export class Tree3d implements OnDestroy {
   readonly daytime = input<SunPlace>({ elevation: -40, hourAngle: 180 });
   /** Fringe lights under the cabin roof */
   readonly cabinLights = input<string | null>(null);
+  /** Pauses the render loop while an opaque sheet completely covers the viewport */
+  readonly paused = input(false);
   readonly cabinClick = output<void>();
   readonly padClick = output<{ pad: number; corner: string; item: string | null }>();
   readonly focusLost = output<void>();
@@ -246,6 +248,10 @@ export class Tree3d implements OnDestroy {
       const skin = this.cabinLights() as LightSkin | null;
       this.world?.setCabinLights(skin);
     });
+    effect(() => {
+      const paused = this.paused();
+      this.world?.setPaused(paused);
+    });
   }
 
   private async init(): Promise<void> {
@@ -277,6 +283,7 @@ export class Tree3d implements OnDestroy {
       this.shownSun = this.daytime();
       world.setDaytime(this.shownSun, true);
       world.setCabinLights(this.cabinLights() as LightSkin | null);
+      world.setPaused(this.paused());
       // For screenshots/tests only: ?debug exposes the scene
       if (new URLSearchParams(location.search).has('debug'))
         (window as unknown as { santaTree: TreeWorld }).santaTree = world;

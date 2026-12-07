@@ -1,0 +1,6 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /telegram/
+Disallow: /deleted
+Disallow: /settings

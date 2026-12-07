@@ -4,6 +4,7 @@
  * Local space: the door faces +Z.
  */
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { buildPuff, puffScale } from './life';
 
 export interface Kit {
@@ -191,6 +192,8 @@ export function buildCabin(kit: Kit): Cabin {
   const trim = kit.toon(0xd8b48a);
   const snow = kit.snow();
   const stone = kit.toon(0x7d7f9c);
+  const windowGlassMat = new THREE.MeshBasicMaterial({ color: 0x1c1a33 });
+  const windowHoleMat = new THREE.MeshBasicMaterial({ color: 0x14122a });
 
   // Foundation
   const base = kit.outline(
@@ -243,10 +246,7 @@ export function buildCabin(kit: Kit): Cabin {
     g.add(m);
   }
   // Round attic window
-  const attic = new THREE.Mesh(
-    new THREE.CircleGeometry(0.22, 16),
-    new THREE.MeshBasicMaterial({ color: 0x1c1a33 }),
-  );
+  const attic = new THREE.Mesh(new THREE.CircleGeometry(0.22, 16), windowGlassMat);
   attic.position.set(0, top + 0.55, D + 0.08);
   windows.push(attic);
   const atticFrame = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.04, 6, 16), trim);
@@ -259,10 +259,16 @@ export function buildCabin(kit: Kit): Cabin {
   // Red-brown: stands out from the dark log gables
   const roofMat = kit.toon(0x9a3a2a);
   const icicleMat = kit.toon(0xcfe6ff, { transparent: true, opacity: 0.9 });
+  const icicleGeos: THREE.BufferGeometry[] = [];
+  const icicleMat4 = new THREE.Matrix4();
+  const iciclePivotMat4 = new THREE.Matrix4();
+  const icicleTmp = new THREE.Object3D();
   for (const side of [-1, 1]) {
     const pivot = new THREE.Group();
     pivot.position.set(0, top + RIDGE, 0);
     pivot.rotation.z = side === 1 ? -slope : slope;
+    pivot.updateMatrix();
+    iciclePivotMat4.copy(pivot.matrix);
     const dir = side; // slab goes down to this side
 
     const slab = kit.outline(
@@ -272,16 +278,19 @@ export function buildCabin(kit: Kit): Cabin {
     slab.position.set((dir * slabLen) / 2, 0, 0);
     pivot.add(slab);
 
-    // Icicles under the eave
+    // Icicles under the eave (merged into one mesh to save draw calls)
     const eaveX = dir * (slabLen + 0.02);
     for (let k = 0; k < 11; k++) {
       const z = -D - OVER + 0.2 + (k / 10) * (D * 2 + OVER * 2 - 0.4);
       if (k % 2 === 0) {
         const len = 0.2 + rand(k * 7 + side) * 0.35;
-        const icicle = new THREE.Mesh(new THREE.ConeGeometry(0.035, len, 5), icicleMat);
-        icicle.rotation.z = Math.PI + (side === 1 ? slope : -slope);
-        icicle.position.set(eaveX - dir * 0.02, -len / 2 - 0.02, z + 0.08);
-        pivot.add(icicle);
+        const geo = new THREE.ConeGeometry(0.035, len, 5);
+        icicleTmp.position.set(eaveX - dir * 0.02, -len / 2 - 0.02, z + 0.08);
+        icicleTmp.rotation.set(0, 0, Math.PI + (side === 1 ? slope : -slope));
+        icicleTmp.updateMatrix();
+        icicleMat4.multiplyMatrices(iciclePivotMat4, icicleTmp.matrix);
+        geo.applyMatrix4(icicleMat4);
+        icicleGeos.push(geo);
       }
     }
     g.add(pivot);
@@ -317,15 +326,20 @@ export function buildCabin(kit: Kit): Cabin {
     const len = 0.1 + rand(k * 5.3 + 2) * 0.24;
     const sq =
       1 / Math.pow(Math.pow(Math.abs(Math.cos(th)), 4) + Math.pow(Math.abs(Math.sin(th)), 4), 0.25);
-    const icicle = new THREE.Mesh(new THREE.ConeGeometry(0.022 + len * 0.05, len, 5), icicleMat);
-    icicle.rotation.z = Math.PI;
-    icicle.position.set(
+    const geo = new THREE.ConeGeometry(0.022 + len * 0.05, len, 5);
+    icicleTmp.position.set(
       chimney.position.x + Math.cos(th) * 0.27 * sq,
       topY - 0.09 - len / 2,
       chimney.position.z + Math.sin(th) * 0.27 * sq,
     );
-    g.add(icicle);
+    icicleTmp.rotation.set(0, 0, Math.PI);
+    icicleTmp.updateMatrix();
+    geo.applyMatrix4(icicleTmp.matrix);
+    icicleGeos.push(geo);
   });
+  const mergedIcicles = mergeGeometries(icicleGeos);
+  icicleGeos.forEach((geo) => geo.dispose());
+  if (mergedIcicles) g.add(new THREE.Mesh(mergedIcicles, icicleMat));
 
   // Snow piled up around the chimney where it comes out of the roof
   const pile = kit.hull(new THREE.Mesh(new THREE.SphereGeometry(0.46, 16, 10), snow));
@@ -359,19 +373,13 @@ export function buildCabin(kit: Kit): Cabin {
     const win = new THREE.Group();
     win.position.set(x, y, z);
     win.rotation.y = ry;
-    const glass = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.7, 0.62),
-      new THREE.MeshBasicMaterial({ color: 0x1c1a33 }),
-    );
+    const glass = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.62), windowGlassMat);
     glass.position.z = 0.02;
     windows.push(glass);
     // The back window looks into the forest: its light is never seen
     if (ry !== Math.PI) windowSpots.push({ position: new THREE.Vector3(x, y, z), ry });
     const frame = kit.outline(new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.78, 0.06), trim), 1.03);
-    const hole = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.72, 0.64),
-      new THREE.MeshBasicMaterial({ color: 0x14122a }),
-    );
+    const hole = new THREE.Mesh(new THREE.PlaneGeometry(0.72, 0.64), windowHoleMat);
     hole.position.z = 0.031;
     const barV = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.64, 0.04), trim);
     const barH = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.05, 0.04), trim);
@@ -419,8 +427,9 @@ export function buildCabin(kit: Kit): Cabin {
   const bow = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 6), kit.toon(0xd81e3a));
   bow.position.set(0.95, 1.2, D + LOG + 0.16);
   g.add(doorFrame, door, knob, wreath, bow);
+  const berryMat = kit.toon(0xff2d55);
   for (let k = 0; k < 6; k++) {
-    const berry = new THREE.Mesh(new THREE.SphereGeometry(0.03, 6, 4), kit.toon(0xff2d55));
+    const berry = new THREE.Mesh(new THREE.SphereGeometry(0.03, 6, 4), berryMat);
     const a = (k / 6) * Math.PI * 2;
     berry.position.set(0.95 + Math.cos(a) * 0.2, 1.38 + Math.sin(a) * 0.2, D + LOG + 0.17);
     g.add(berry);
@@ -448,17 +457,29 @@ export function buildCabin(kit: Kit): Cabin {
     g.add(lamp.group);
   }
 
-  // Firewood stack by the side wall
+  // Firewood stack by the side wall (single-material parts so bakeStatic merges them)
   const woodEnd = kit.toon(0xc49a6c);
+  const woodSideGeo = new THREE.CylinderGeometry(0.11, 0.11, 0.7, 7, 1, true);
+  const woodEndGeo = new THREE.CircleGeometry(0.11, 7);
+  const woodHullGeo = new THREE.CylinderGeometry(0.11, 0.11, 0.7, 7);
   for (let row = 0; row < 3; row++) {
     for (let k = 0; k < 4 - row; k++) {
-      const log = kit.hull(
-        new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.7, 7), [logA, woodEnd, woodEnd]),
-        0.01,
-      );
-      log.rotation.x = Math.PI / 2;
-      log.position.set(W + 0.45, 0.13 + row * 0.2, -0.9 + k * 0.23 + row * 0.115);
-      g.add(log);
+      const lx = W + 0.45;
+      const ly = 0.13 + row * 0.2;
+      const lz = -0.9 + k * 0.23 + row * 0.115;
+      const side = new THREE.Mesh(woodSideGeo, logA);
+      side.rotation.x = Math.PI / 2;
+      side.position.set(lx, ly, lz);
+      const hullHolder = kit.hull(new THREE.Mesh(woodHullGeo, logA), 0.01);
+      // Keep only the outline mesh on side; bakeStatic merges both logA and outline
+      const outlineChild = hullHolder.children[0];
+      if (outlineChild) side.add(outlineChild);
+      const frontEnd = new THREE.Mesh(woodEndGeo, woodEnd);
+      frontEnd.position.set(lx, ly, lz + 0.35);
+      const backEnd = new THREE.Mesh(woodEndGeo, woodEnd);
+      backEnd.rotation.y = Math.PI;
+      backEnd.position.set(lx, ly, lz - 0.35);
+      g.add(side, frontEnd, backEnd);
     }
   }
   const woodSnow = kit.hull(new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.06, 0.6), snow));

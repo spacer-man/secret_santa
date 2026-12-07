@@ -16,12 +16,11 @@
 export function steppedMotion(root: Element, fps = 12): () => void {
   const starts = new WeakMap<Animation, number>();
   let visible = true;
-  const io = new IntersectionObserver(([e]) => (visible = e.isIntersecting));
-  io.observe(root);
+  let timer: ReturnType<typeof setInterval> | undefined;
 
   const tick = () => {
+    if (!visible || document.hidden) return;
     const now = Number(document.timeline.currentTime ?? performance.now());
-    const move = visible && !document.hidden;
     for (const a of root.getAnimations({ subtree: true })) {
       let start = starts.get(a);
       if (start === undefined) {
@@ -30,13 +29,32 @@ export function steppedMotion(root: Element, fps = 12): () => void {
         starts.set(a, start);
         a.pause();
       }
-      if (move) a.currentTime = now - start;
+      a.currentTime = now - start;
     }
   };
-  const timer = setInterval(tick, 1000 / fps);
-  tick();
+
+  const sync = () => {
+    const active = visible && !document.hidden;
+    if (active && !timer) {
+      timer = setInterval(tick, 1000 / fps);
+      tick();
+    } else if (!active && timer) {
+      clearInterval(timer);
+      timer = undefined;
+    }
+  };
+
+  const io = new IntersectionObserver(([e]) => {
+    visible = e.isIntersecting;
+    sync();
+  });
+  io.observe(root);
+  document.addEventListener('visibilitychange', sync);
+  sync();
+
   return () => {
-    clearInterval(timer);
+    if (timer) clearInterval(timer);
     io.disconnect();
+    document.removeEventListener('visibilitychange', sync);
   };
 }

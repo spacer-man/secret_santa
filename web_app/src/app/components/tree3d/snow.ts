@@ -52,24 +52,24 @@ export function snowMaterial(color: number, rim = 0.2): THREE.MeshToonMaterial {
       )
       .replace(
         '#include <opaque_fragment>',
-        `float snowRim = pow(1.0 - clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0), 2.5);
+        `float rimBase = 1.0 - clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0);
+         float snowRim = rimBase * rimBase * sqrt(rimBase);
          outgoingLight += vec3(0.5, 0.62, 1.0) * snowRim * ${rim.toFixed(3)};
 
-         // Sparkle like real snow: the surface is full of tiny ice crystals,
-         // each a mirror turned its own way. A crystal flashes only while it
-         // reflects towards the eye, so the glints wander as the camera moves.
+         // Sparkle like real snow: skip far surfaces where crystals are smaller than a pixel
          vec3 toEye = cameraPosition - vSnowPos;
-         float eyeDist = length(toEye);
-         vec3 sp = vSnowPos * ${SPARKLE_DENSITY.toFixed(1)};
-         vec3 cell = floor(sp);
-         vec3 facet = normalize(vec3(snowHash(cell), snowHash(cell + 17.3), snowHash(cell + 41.7)) * 2.0 - 1.0);
-         float aligned = dot(facet, toEye / eyeDist);
-         float glint = smoothstep(${SPARKLE_NARROW.toFixed(3)}, 1.0, aligned);
-         // A small round grain in the middle of its cell; brightness varies
-         float grain = smoothstep(0.42, 0.12, length(fract(sp) - 0.5)) * (0.45 + 0.55 * snowHash(cell + 5.1));
-         // Far away the crystals are smaller than a pixel: no noise there
-         float near = 1.0 - smoothstep(14.0, 30.0, eyeDist);
-         outgoingLight += vec3(0.92, 0.96, 1.0) * glint * grain * near * ${SPARKLE_STRENGTH.toFixed(2)};
+         float eyeDist2 = dot(toEye, toEye);
+         if (eyeDist2 < 484.0) {
+           float eyeDist = sqrt(eyeDist2);
+           vec3 sp = vSnowPos * ${SPARKLE_DENSITY.toFixed(1)};
+           vec3 cell = floor(sp);
+           vec3 facet = normalize(vec3(snowHash(cell), snowHash(cell + 17.3), snowHash(cell + 41.7)) * 2.0 - 1.0);
+           float aligned = dot(facet, toEye / max(eyeDist, 1e-4));
+           float glint = smoothstep(${SPARKLE_NARROW.toFixed(3)}, 1.0, aligned);
+           float grain = smoothstep(0.42, 0.12, length(fract(sp) - 0.5)) * (0.45 + 0.55 * snowHash(cell + 5.1));
+           float near = 1.0 - smoothstep(12.0, 22.0, eyeDist);
+           outgoingLight += vec3(0.92, 0.96, 1.0) * glint * grain * near * ${SPARKLE_STRENGTH.toFixed(2)};
+         }
          #include <opaque_fragment>`,
       );
   };

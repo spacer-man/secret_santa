@@ -62,6 +62,7 @@ export class ShopState {
 
   readonly data = signal<ShopData | null>(null);
   readonly busy = signal(false);
+  private imagesPreloaded = false;
   readonly items = computed(() => this.data()?.items ?? []);
   readonly ownedKeys = computed(() =>
     this.items()
@@ -76,6 +77,17 @@ export class ShopState {
   /** Copies of the item that do not stand in the yard */
   spareCount(it: ShopItem): number {
     return Math.max(0, (it.count ?? (it.owned ? 1 : 0)) - (it.pads?.length ?? 0));
+  }
+
+  /** Preloads and decodes the shop thumbnails ahead of time so scrolling never pops images in */
+  preloadImages(): void {
+    if (this.imagesPreloaded) return;
+    this.imagesPreloaded = true;
+    for (const key of PICTURES) {
+      const img = new Image();
+      img.src = `/shop/${key}.webp`;
+      img.decode?.().catch(() => {});
+    }
   }
 
   async load(): Promise<void> {

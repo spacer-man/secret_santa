@@ -7,16 +7,36 @@ const KEY = 'santa.theme';
 /** Backdrop behind the paper sheet (for the Telegram header and the browser bar) */
 const BACKDROP = { light: '#dcdad4', dark: '#0c0d12' };
 
+function readStoredMode(): ThemeMode {
+  try {
+    const v = localStorage.getItem(KEY);
+    return v === 'light' || v === 'dark' || v === 'auto' ? v : 'dark';
+  } catch {
+    return 'dark';
+  }
+}
+
+/** Applies the stored theme immediately at startup before async scripts load to avoid a bright flash. */
+export function applyEarlyTheme(): void {
+  const mode = readStoredMode();
+  const dark =
+    mode === 'dark' ||
+    (mode === 'auto' && !window.matchMedia?.('(prefers-color-scheme: light)').matches);
+  const name = dark ? 'dark' : 'light';
+  document.documentElement.dataset['theme'] = name;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', BACKDROP[name]);
+}
+
 /**
  * Paper theme: light (a printed calendar sheet) or dark (the same sheet at night).
- * "auto" follows Telegram, or the system outside of it.
+ * Defaults to dark when not yet chosen; "auto" follows Telegram or the system.
  */
 @Injectable({ providedIn: 'root' })
 export class Theme {
   private readonly tg = inject(Telegram);
   private readonly system = signal(this.detect());
 
-  readonly mode = signal<ThemeMode>(this.stored());
+  readonly mode = signal<ThemeMode>(readStoredMode());
   readonly dark = computed(() =>
     this.mode() === 'auto' ? this.system() === 'dark' : this.mode() === 'dark',
   );
@@ -28,14 +48,13 @@ export class Theme {
     this.apply();
   }
 
-  /** auto → light → dark → auto */
+  /** dark → light → auto → dark */
   cycle(): void {
     const next: ThemeMode =
-      this.mode() === 'auto' ? 'light' : this.mode() === 'light' ? 'dark' : 'auto';
+      this.mode() === 'dark' ? 'light' : this.mode() === 'light' ? 'auto' : 'dark';
     this.mode.set(next);
     try {
-      if (next === 'auto') localStorage.removeItem(KEY);
-      else localStorage.setItem(KEY, next);
+      localStorage.setItem(KEY, next);
     } catch {}
     this.apply();
   }
@@ -51,14 +70,5 @@ export class Theme {
     const tg = this.tg.colorScheme;
     if (tg) return tg;
     return window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
-  }
-
-  private stored(): ThemeMode {
-    try {
-      const v = localStorage.getItem(KEY);
-      return v === 'light' || v === 'dark' ? v : 'auto';
-    } catch {
-      return 'auto';
-    }
   }
 }

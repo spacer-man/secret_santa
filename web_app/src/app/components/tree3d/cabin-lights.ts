@@ -6,7 +6,7 @@
  */
 import * as THREE from 'three';
 import { TUNING } from '../../core/tuning';
-import { HIDDEN_LAYER, emit, pushForward } from './glow';
+import { HIDDEN_LAYER, emit } from './glow';
 import { FACING_DECAY } from './lantern';
 
 import type { LightSkin } from './skins';
@@ -242,8 +242,10 @@ export class CabinLights {
   private flakeMesh?: THREE.InstancedMesh;
   private wire?: THREE.LineSegments;
   private readonly parts = new THREE.Group();
-  private glows: THREE.Sprite[] = [];
-  private readonly light = new THREE.PointLight(0xffd9a0, 0, 7, FACING_DECAY);
+  readonly haloCloud: THREE.Points;
+  private readonly haloTintAttr: THREE.BufferAttribute;
+  private readonly haloManyUniform = { value: 0 };
+  private readonly light?: THREE.PointLight;
   private skin: LightSkin | null = null;
   private shape: string | null = null;
   /** Star bulbs: rays, size; their turn on the wire (null: round bulbs, no turning) */
@@ -252,6 +254,7 @@ export class CabinLights {
   private readonly tmp = new THREE.Color();
   private readonly tmp2 = new THREE.Color();
   private readonly tmp3 = new THREE.Color();
+  private readonly flakeColor = new THREE.Color();
   private readonly mat4 = new THREE.Matrix4();
   private readonly spin = new THREE.Quaternion();
   private readonly q = new THREE.Quaternion();
@@ -259,6 +262,7 @@ export class CabinLights {
   private readonly one = new THREE.Vector3();
   /** Skin chosen at this moment of the clock: programs count from here */
   private since = -1;
+  private lastTick = -1;
 
   /**
    * @param edges roof edges in cabin space: [from, to] (bulbs hang below them)
@@ -266,37 +270,84 @@ export class CabinLights {
    */
   constructor(
     private readonly edges: [THREE.Vector3, THREE.Vector3][],
-    private readonly glowTex: THREE.Texture,
+    glowTex: THREE.Texture,
     lightPos: THREE.Vector3,
     /** Brightness of the bulbs for the bloom (1: no bloom, flat halos instead) */
     private readonly bloom = 1,
+    fovDeg = 44,
+    timeUniform: THREE.IUniform = { value: 0 },
+    scaleUniform: THREE.IUniform = { value: 400 },
   ) {
-    // Soft halo along the edges: a few big sprites instead of one per bulb
+    // One batched GPU halo cloud along the eaves instead of ~35 separate Sprite draw calls
+    const pos: number[] = [];
+    const idx: number[] = [];
+    const pt = new THREE.Vector3();
+    let count = 0;
     edges.forEach(([a, b]) => {
       const n = Math.max(1, Math.round(a.distanceTo(b) / 0.9));
       for (let k = 0; k <= n; k++) {
-        const g = new THREE.Sprite(
-          pushForward(
-            new THREE.SpriteMaterial({
-              map: glowTex,
-              transparent: true,
-              opacity: 0,
-              blending: THREE.AdditiveBlending,
-              depthWrite: false,
-            }),
-            0.6,
-          ),
-        );
-        g.position.copy(a.clone().lerp(b, k / n)).add(new THREE.Vector3(0, -0.2, 0));
-        g.scale.setScalar(1.3);
-        this.glows.push(g);
+        pt.copy(a).lerp(b, k / n);
+        pos.push(pt.x, pt.y - 0.2, pt.z);
+        idx.push(count++);
       }
     });
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('idx', new THREE.Float32BufferAttribute(idx, 1));
+    const tint = new Float32Array(count * 3);
+    this.haloTintAttr = new THREE.BufferAttribute(tint, 3);
+    geo.setAttribute('tint', this.haloTintAttr);
 
-    this.light.position.copy(lightPos);
+    const k = 1 / Math.tan(THREE.MathUtils.degToRad(fovDeg / 2));
+    this.haloCloud = new THREE.Points(
+      geo,
+      new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        uniforms: {
+          map: { value: glowTex },
+          time: timeUniform,
+          scale: scaleUniform,
+          size: { value: 1.3 * k },
+          push: { value: 0.6 },
+          many: this.haloManyUniform,
+        },
+        vertexShader: `
+          attribute vec3 tint; attribute float idx;
+          uniform float time; uniform float scale; uniform float size; uniform float push; uniform float many;
+          varying vec3 vTint; varying float vAlpha;
+          void main() {
+            vec4 mv = modelViewMatrix * vec4(position, 1.0);
+            gl_Position = projectionMatrix * mv;
+            vec4 nearer = projectionMatrix * (mv + vec4(0.0, 0.0, push, 0.0));
+            if (nearer.w > 0.0) gl_Position.z = nearer.z / nearer.w * gl_Position.w;
+            gl_PointSize = size * scale / max(-mv.z, 0.1);
+            float breathe = 0.85 + 0.15 * sin(time * 1.3);
+            vTint = tint;
+            vAlpha = (many > 0.5 ? 0.35 + 0.25 * sin(time * 4.0 - idx) : 0.45) * breathe;
+          }`,
+        fragmentShader: `
+          uniform sampler2D map;
+          varying vec3 vTint; varying float vAlpha;
+          void main() {
+            vec4 tx = texture2D(map, gl_PointCoord);
+            gl_FragColor = vec4(tx.rgb * vTint, tx.a * vAlpha);
+            #include <colorspace_fragment>
+          }`,
+      }),
+    );
+    this.haloCloud.frustumCulled = false;
+    this.haloCloud.matrixAutoUpdate = false;
+    this.haloCloud.updateMatrix();
     // With the bloom the bulbs glow by themselves: no flat halos
-    if (bloom > 1) this.glows.forEach((g) => g.layers.set(HIDDEN_LAYER));
-    this.group.add(this.parts, this.light, ...this.glows);
+    if (bloom > 1) {
+      this.haloCloud.layers.set(HIDDEN_LAYER);
+      this.light = new THREE.PointLight(0xffd9a0, 0, 7, FACING_DECAY);
+      this.light.position.copy(lightPos);
+      this.group.add(this.light);
+    }
+    this.group.add(this.parts, this.haloCloud);
     this.group.visible = false;
   }
 
@@ -326,6 +377,8 @@ export class CabinLights {
     const wireGeo = new THREE.BufferGeometry();
     wireGeo.setAttribute('position', new THREE.Float32BufferAttribute(wire, 3));
     this.wire = new THREE.LineSegments(wireGeo, new THREE.LineBasicMaterial({ color: 0x1d2a20 }));
+    this.wire.matrixAutoUpdate = false;
+    this.wire.updateMatrix();
 
     const r = shape === 'meteor' ? 0.036 : shape === 'rainbow' ? 0.04 : 0.045;
     this.star = rays
@@ -336,10 +389,14 @@ export class CabinLights {
         }
       : null;
     this.mesh = new THREE.InstancedMesh(
-      rays ? starGeometry(rays) : new THREE.SphereGeometry(r, 8, 6),
+      rays ? starGeometry(rays) : new THREE.SphereGeometry(r, 5, 4),
       new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }),
       this.bulbs.length,
     );
+    if (!this.star) {
+      this.mesh.matrixAutoUpdate = false;
+      this.mesh.updateMatrix();
+    }
     const black = new THREE.Color(0x333333);
     this.bulbs.forEach((b, i) => {
       this.placeBulb(i, 0);
@@ -496,7 +553,10 @@ export class CabinLights {
   // ---------- Skin ----------
 
   setSkin(skin: LightSkin | null): void {
-    if (skin !== this.skin) this.since = -1;
+    if (skin !== this.skin) {
+      this.since = -1;
+      this.lastTick = -1;
+    }
     this.skin = skin;
     this.group.visible = !!skin;
     if (!skin) return;
@@ -512,14 +572,20 @@ export class CabinLights {
       else idx = (b.along * 7 + b.depth * 3) % palette.length;
       this.colors[i].set(palette[idx % palette.length]);
     });
-    const avg = new THREE.Color(0, 0, 0);
-    palette.forEach((c) => avg.add(new THREE.Color(c)));
+    const avg = this.tmp.set(0, 0, 0);
+    palette.forEach((c) => avg.add(this.tmp2.set(c)));
     avg.multiplyScalar(1 / palette.length);
     const many = skin === 'multi' || skin === 'rainbow';
-    this.glows.forEach((g, k) =>
-      g.material.color.copy(many ? new THREE.Color(palette[k % palette.length]) : avg),
-    );
-    this.light.color.copy(many ? new THREE.Color(0xffd9b0) : avg);
+    this.haloManyUniform.value = many ? 1 : 0;
+    const tint = this.haloTintAttr.array as Float32Array;
+    for (let k = 0; k < this.haloTintAttr.count; k++) {
+      const col = many ? this.tmp2.set(palette[k % palette.length]) : avg;
+      tint[k * 3] = col.r;
+      tint[k * 3 + 1] = col.g;
+      tint[k * 3 + 2] = col.b;
+    }
+    this.haloTintAttr.needsUpdate = true;
+    if (this.light) this.light.color.copy(many ? this.tmp2.set(0xffd9b0) : avg);
   }
 
   // ---------- Animation ----------
@@ -605,6 +671,9 @@ export class CabinLights {
 
   update(t: number): void {
     if (!this.skin || !this.mesh) return;
+    // Updating 300-600 instance colours/matrices at ~30 Hz looks smooth and halves GPU buffer uploads
+    if (this.lastTick >= 0 && t - this.lastTick < 0.03) return;
+    this.lastTick = t;
     const def = SKINS[this.skin];
     if (this.since < 0) this.since = t;
 
@@ -643,7 +712,7 @@ export class CabinLights {
     }
 
     if (this.flakeMesh) {
-      const fc = new THREE.Color(def.flake ?? 0xffffff);
+      const fc = this.flakeColor.set(def.flake ?? 0xffffff);
       this.flakes.forEach((f, i) => {
         let k = this.flakeLevel(cur, f, t);
         if (w > 0) k += (this.flakeLevel(next, f, t) - k) * w;
@@ -659,12 +728,7 @@ export class CabinLights {
       this.flakeMesh.instanceColor!.needsUpdate = true;
     }
 
-    const breathe = 0.85 + 0.15 * Math.sin(t * 1.3);
-    const many = this.skin === 'multi' || this.skin === 'rainbow';
-    this.glows.forEach(
-      (g, k) => (g.material.opacity = (many ? 0.35 + 0.25 * Math.sin(t * 4 - k) : 0.45) * breathe),
-    );
-    this.light.intensity = 3.5 * breathe;
+    if (this.light) this.light.intensity = 3.5 * (0.85 + 0.15 * Math.sin(t * 1.3));
   }
 
   /** A bulb in place; stars face away from the wall and swing on the wire a little */

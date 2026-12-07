@@ -28,6 +28,8 @@
   --wash: rgba(104, 138, 164, 0.3);
   --wash-ink: #5f86a6;
   --frost: rgba(78, 128, 168, 0.5);
+  --crumple-hi: #fffcf4;
+  --crumple-lo: #4a3d2b;
   --rarity-common: #7d7d8c;
   --rarity-rare: #1f86ad;
   --rarity-epic: #8748bd;
@@ -71,6 +73,8 @@
   --wash: rgba(120, 160, 200, 0.22);
   --wash-ink: #7fa8cf;
   --frost: rgba(160, 200, 240, 0.42);
+  --crumple-hi: #dce2f2;
+  --crumple-lo: #0d0f17;
   --rarity-common: #8b8ba0;
   --rarity-rare: #4cc9f0;
   --rarity-epic: #c77dff;
@@ -98,8 +102,8 @@ body {
     Roboto,
     Arial,
     sans-serif;
-  /* A wall and a painted band behind the sheet */
-  background: linear-gradient(var(--backdrop-top) 0 32vh, var(--backdrop) 32vh 100%) fixed;
+  /* Uniform backdrop colour matching the active theme */
+  background: var(--backdrop-top);
   color: var(--light-color);
   line-height: 1.45;
   -webkit-tap-highlight-color: transparent;
@@ -199,10 +203,18 @@ p {
   font-size: 4rem;
   line-height: 1;
   margin-bottom: 0.5rem;
-  animation: float 4s ease-in-out infinite;
 }
 
 /* ===== Buttons ===== */
+button,
+[role='button'],
+.btn,
+.tabs a {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
 .btn {
   cursor: pointer;
   font: inherit;
@@ -221,7 +233,7 @@ p {
   color: var(--light-color);
 }
 /* Hover only where there is a real pointer: on a phone :hover sticks after a tap */
-@media (hover: hover) {
+@media (hover: hover) and (pointer: fine) {
   .btn:hover {
     transform: scale(1.02);
   }
@@ -267,7 +279,7 @@ p {
   filter: blur(1.2rem);
   animation: 10s spin linear infinite;
 }
-@media (hover: hover) {
+@media (hover: hover) and (pointer: fine) {
   .btn-primary:hover:not(:disabled) {
     color: var(--light-color);
     background-color: var(--primary-color-hovered);
@@ -755,11 +767,6 @@ blockquote {
     --angle: 360deg;
   }
 }
-@keyframes float {
-  50% {
-    transform: translateY(-8px);
-  }
-}
 @keyframes wiggle {
   0%,
   80%,
@@ -877,20 +884,22 @@ blockquote {
   inset: 0;
   z-index: 30;
   background: rgba(0, 0, 0, 0.55);
-  animation: fade 0.2s ease-out;
+  transition: opacity 0.22s ease;
 }
 .sheet {
   position: fixed;
   z-index: 31;
   left: 50%;
   bottom: 0;
-  transform: translateX(-50%);
+  translate: -50% 0;
   width: min(36rem, 100%);
   max-height: 85vh;
   max-height: 85dvh;
   overflow-y: auto;
   /* The hand-drawn top rule overshoots the edges: no sideways scrolling of the sheet */
   overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: var(--rule-soft) transparent;
   overscroll-behavior: contain;
   box-sizing: border-box;
   background: var(--paper);
@@ -902,7 +911,35 @@ blockquote {
   flex-direction: column;
   gap: 0.6rem;
   text-align: center;
-  animation: sheet-up 0.28s cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+.sheet.pop-card {
+  top: 50%;
+  bottom: auto;
+  left: 50%;
+  translate: -50% -50%;
+  width: min(26rem, calc(100% - 1.6rem));
+  max-height: none;
+  overflow: visible;
+  padding: 1.2rem 1.15rem;
+  border: 1.5px solid var(--rule);
+  border-radius: 3px;
+}
+.sheet-x {
+  position: absolute;
+  top: 0.65rem;
+  right: 0.7rem;
+  z-index: 4;
+  width: 2rem;
+  height: 2rem;
+  display: grid;
+  place-items: center;
+  border: none;
+  background: none;
+  color: var(--ink-2);
+  font-size: 1.05rem;
+  line-height: 1;
+  padding: 0;
+  cursor: pointer;
 }
 .sheet h2,
 .sheet h3 {
@@ -1160,6 +1197,7 @@ blockquote {
 }
 .compact-title {
   margin: 0;
+  padding-inline: 2.1rem;
   text-align: center;
   font-size: 1rem;
 }
@@ -1191,8 +1229,33 @@ blockquote {
   min-height: 2.4rem;
 }
 .sheet.tall {
-  max-height: 92vh;
-  max-height: 92dvh;
+  top: 0;
+  bottom: auto;
+  left: 0;
+  right: 0;
+  margin: 0 auto;
+  height: auto;
+  max-height: 100vh;
+  max-height: 100dvh;
+  translate: none;
+  transform: none;
+  padding-top: max(1rem, env(safe-area-inset-top));
+  padding-bottom: max(1.2rem, env(safe-area-inset-bottom));
+  -webkit-overflow-scrolling: touch;
+}
+.sheet.tall .page-title {
+  width: auto;
+  margin-inline: 2.6rem;
+  padding-inline: 0;
+}
+.sheet-dormant {
+  display: none !important;
+}
+.sheet-warming {
+  visibility: hidden !important;
+  pointer-events: none !important;
+  opacity: 0 !important;
+  z-index: -1 !important;
 }
 .earn b.neg {
   color: var(--second-text-color);
@@ -1238,12 +1301,13 @@ blockquote {
    Paper sheet: the look of the elements (see the tokens on top)
    ============================================================ */
 
-/* Paper grain: fine noise printed over the sheet colour */
+/* Paper grain: fine noise printed over the sheet colour (raster tile generated once in handmade.ts) */
 .page,
 .tabs,
 .sheet {
   background-color: var(--paper);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .45 0 0 0 0 .42 0 0 0 0 .36 0 0 0 .22 0'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23n)' opacity='.55'/%3E%3C/svg%3E");
+  background-image: var(--paper-grain, none);
+  background-size: 128px 128px;
 }
 
 h1,
@@ -1261,14 +1325,22 @@ h3,
 
 /* The sheet itself, with a thin printed frame */
 .page {
-  width: min(36rem, calc(100% - 0.9rem));
-  margin: 0.45rem auto;
-  padding: max(1.1rem, env(safe-area-inset-top)) 1rem 1.2rem;
+  width: min(36rem, 100%);
+  margin: 0 auto;
+  padding: max(0.9rem, env(safe-area-inset-top)) 0.85rem 1.2rem;
   color: var(--ink);
   box-shadow:
     0 1px 0 rgba(255, 255, 255, 0.25) inset,
     0 3px 16px rgba(0, 0, 0, 0.35);
-  border-radius: 2px;
+  border-radius: 0;
+}
+@media (min-width: 37rem) {
+  .page {
+    width: min(36rem, calc(100% - 0.9rem));
+    margin: 0.45rem auto;
+    padding: max(1.1rem, env(safe-area-inset-top)) 1rem 1.2rem;
+    border-radius: 2px;
+  }
 }
 .page::before {
   content: '';
@@ -1279,7 +1351,7 @@ h3,
 }
 .page.with-tabs {
   margin-bottom: calc(4.6rem + env(safe-area-inset-bottom));
-  padding-bottom: 1.2rem;
+  padding-bottom: 4.5rem;
 }
 
 h1 {
@@ -1517,12 +1589,17 @@ blockquote {
 
 /* Bottom bar: a strip of the same paper under a printed rule */
 .tabs {
-  width: min(36rem, calc(100% - 0.9rem));
+  width: min(36rem, 100%);
   overflow-x: clip;
   border-top: 2px solid var(--rule);
   box-shadow: 0 -3px 14px rgba(0, 0, 0, 0.25);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
+}
+@media (min-width: 37rem) {
+  .tabs {
+    width: min(36rem, calc(100% - 0.9rem));
+  }
 }
 .tabs a {
   font-family: var(--slab);
@@ -1577,12 +1654,44 @@ blockquote {
   border-radius: 0;
   box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.35);
 }
+.sheet.tall {
+  border-top: none;
+  border-bottom: 1.5px solid var(--rule);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+}
+.sheet.pop-card {
+  border-top: none;
+  border: 1.5px solid var(--rule);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
+}
+.sheet.pop-card:where(.hm-ready) {
+  border-color: transparent;
+}
+.sheet.pop-card > svg.hm {
+  --hm: var(--ink-2);
+}
+.pop-scroll {
+  max-height: 68vh;
+  max-height: 68dvh;
+  overflow-y: auto;
+  scrollbar-width: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
 .sheet::before {
   content: '';
   display: block;
   height: 1px;
   margin: -0.85rem 0 0.4rem;
   background: var(--rule-soft);
+}
+.sheet.tall::before,
+.sheet.pop-card::before {
+  display: none;
+}
+.sheet:not(.tall) > h2 {
+  padding-inline: 2.1rem;
 }
 .sheet h2 {
   font-weight: 300;
@@ -1616,7 +1725,7 @@ blockquote {
 /* Small print at the bottom of the sheet */
 .imprint {
   flex-direction: row !important;
-  justify-content: space-between;
+  justify-content: flex-start;
   align-items: center;
   gap: 0.6rem !important;
   margin-top: 0.4rem;
@@ -1664,6 +1773,7 @@ svg.hm {
   fill: none;
   stroke: var(--hm);
   stroke-linecap: round;
+  stroke-linejoin: round;
 }
 .hm-dark {
   --hm: var(--hm-dark, var(--ink));
@@ -1672,6 +1782,8 @@ svg.hm {
   fill: none;
   stroke: var(--hm);
   stroke-width: 1.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 .hm-shade {
   fill: color-mix(in srgb, var(--hm) 55%, #000);
@@ -1681,20 +1793,20 @@ svg.hm {
 }
 
 /* Titles: the rules are drawn, the pseudo-elements only keep the text centred */
-.card > h2,
-.label,
-.page-title {
+.card:where(.hm-ready) > h2,
+.label:where(.hm-ready),
+.page-title:where(.hm-ready) {
   justify-content: center;
 }
-.card > h2::before,
-.card > h2::after,
-.label::before,
-.label::after,
-.page-title::before,
-.page-title::after {
+.card:where(.hm-ready) > h2::before,
+.card:where(.hm-ready) > h2::after,
+.label:where(.hm-ready)::before,
+.label:where(.hm-ready)::after,
+.page-title:where(.hm-ready)::before,
+.page-title:where(.hm-ready)::after {
   display: none;
 }
-.page::before {
+.page:where(.hm-ready)::before {
   display: none;
 }
 /* The sheet must not become a stacking context: bottom sheets inside it cover the tab bar */
@@ -1711,8 +1823,8 @@ svg.hm {
 }
 
 /* Stamp frame */
-.festive,
-.gift-card {
+.festive:where(.hm-ready),
+.gift-card:where(.hm-ready) {
   background: none;
   border: none;
   box-shadow: none;
@@ -1727,26 +1839,26 @@ svg.hm {
 }
 
 /* Buttons */
-.btn-primary,
-.btn-primary:hover:not(:disabled),
-.btn-primary:active:not(:disabled) {
+.btn-primary:where(.hm-ready),
+.btn-primary:where(.hm-ready):hover:not(:disabled),
+.btn-primary:where(.hm-ready):active:not(:disabled) {
   background: none;
   box-shadow: none;
 }
-.btn-primary::before {
+.btn-primary:where(.hm-ready)::before {
   display: none;
 }
 .btn-primary > svg.hm {
   --hm: var(--stamp);
 }
-.btn-secondary {
+.btn-secondary:where(.hm-ready) {
   border: none;
   box-shadow: none;
 }
 
 /* Numerals: each leaf hangs slightly differently */
-.number,
-.stats b {
+.number:where(.hm-ready),
+.stats b:where(.hm-ready) {
   border-bottom: none;
 }
 .unit:nth-child(odd),
@@ -1762,7 +1874,7 @@ svg.hm {
 }
 
 /* The illustration: a painted uneven edge and a frame over the canvas */
-.tree-card {
+.tree-card:where(.hm-ready) {
   border: none;
   box-shadow: none;
   overflow: visible;
@@ -1771,17 +1883,17 @@ svg.hm {
   z-index: 3;
 }
 
-.tabs,
-.sheet {
+.tabs:where(.hm-ready),
+.sheet:where(.hm-ready) {
   border-top: none;
 }
-.tabs a.active {
+.tabs a.active:where(.hm-ready) {
   border-bottom-color: transparent;
   background: linear-gradient(var(--stamp), var(--stamp)) 50% 100% / 60% 2px no-repeat;
 }
 
 /* Watercolour blots under pictures */
-.sheet-emoji {
+.sheet-emoji:where(.hm-ready) {
   background: none;
 }
 .sheet-emoji > svg.hm {
@@ -1823,10 +1935,10 @@ svg.hm {
 }
 
 /* Buttons over the scene: paper tags stuck onto the illustration, each a little askew */
-.mandarin-chip,
-.decor-btn,
-.snow-btn,
-.zoom button {
+.mandarin-chip:where(.hm-ready),
+.decor-btn:where(.hm-ready),
+.snow-btn:where(.hm-ready),
+.zoom button:where(.hm-ready) {
   color: var(--ink);
   background: none;
   border: none;
@@ -1854,7 +1966,8 @@ svg.hm {
   --hm: var(--stamp);
 }
 
-/* Grain of the pencil: tiled masks made by core/handmade.ts (strong on lines, weak on hatching) */
+/* Grain of the pencil: tiled masks loaded lazily by core/handmade.ts (strong on lines, weak on hatching).
+   Only the tall scrolling page frame and picture/tag wrappers skip CSS mask passes for smooth scrolling. */
 svg.hm {
   -webkit-mask-image: var(--hm-grain);
   mask-image: var(--hm-grain);
@@ -1869,12 +1982,18 @@ svg.hm-note {
   -webkit-mask-image: var(--hm-grain-soft);
   mask-image: var(--hm-grain-soft);
 }
-/* No grain on the frame over the animated scene and on the paper tags */
+/* No grain on the tall page sheet frame, frame over the animated scene, or paper tags */
 svg.hm-picture,
 svg.hm-tag,
-svg.hm-tag-round {
+svg.hm-tag-round,
+svg.hm-sheet-frame {
   -webkit-mask-image: none;
   mask-image: none;
+}
+@media (pointer: coarse) {
+  .sheet-figure {
+    filter: none;
+  }
 }
 
 /* Buttons under the pointer: brighter on hover, a touch darker while pressed (the drawing also spreads) */
@@ -1897,7 +2016,7 @@ svg.hm-outline path {
   stroke: var(--ink);
   /* A thick soft pencil: the width is set per button by handmade.ts. Each piece is half-transparent
      and has flat ends: where the pencil passes twice, the line is darker */
-  stroke-linecap: butt;
+  stroke-linecap: round;
   stroke-linejoin: round;
   opacity: 0.52;
   stroke-dasharray: 1;
@@ -1921,7 +2040,7 @@ svg.hm-outline.hm-leaving path {
 /* Hatching is one zigzag line in pieces; on a redraw (hover, press) it is drawn piece after piece
    (--i: number of the piece, --each: time per piece), the old drawing fades away under it */
 .hm-seq {
-  stroke-linecap: butt;
+  stroke-linecap: round;
   stroke-linejoin: round;
 }
 svg.hm-anim .hm-v .hm-seq {
@@ -1935,6 +2054,7 @@ svg.hm-anim .hm-v .hm-seq {
   stroke: var(--hm);
   stroke-width: 0.9px;
   stroke-opacity: 0.32;
+  stroke-linecap: round;
   stroke-linejoin: round;
 }
 /* The round ends of a hatching line appear when its piece is drawn */
@@ -1991,7 +2111,7 @@ svg.hm.hm-press {
 .hm-ring {
   fill: none;
   stroke: var(--stamp);
-  stroke-linecap: butt;
+  stroke-linecap: round;
   stroke-linejoin: round;
   opacity: 0.55;
 }
@@ -2012,14 +2132,14 @@ svg.hm.hm-press {
 .wave .bar > span > svg.hm {
   --hm: var(--ink-2);
 }
-.btn-ghost {
+.btn-ghost:where(.hm-ready) {
   border: none;
 }
-.sheet h3,
-.earn li {
+.sheet h3:where(.hm-ready),
+.earn li:where(.hm-ready) {
   border-bottom: none;
 }
-.card.row {
+.card.row:where(.hm-ready) {
   border-top: none;
 }
 .card.row > svg.hm {
@@ -2032,7 +2152,23 @@ svg.hm.hm-press {
   --hm: var(--ink);
   --hm-dark: var(--ink);
 }
-.toast {
+svg.hm.shop-tab-svg {
+  inset: 0;
+  left: 0;
+  top: 0;
+  z-index: 0;
+  width: 100%;
+  height: 100%;
+}
+.shop-tab-svg .tab-snake-1 {
+  stroke-dasharray: var(--s1-len, 0) 1050;
+  stroke-dashoffset: var(--s1-off, 0);
+}
+.shop-tab-svg .tab-snake-2 {
+  stroke-dasharray: var(--s2-len, 0) 1050;
+  stroke-dashoffset: var(--s2-off, 0);
+}
+.toast:where(.hm-ready) {
   background: none;
   box-shadow: none;
 }
@@ -2070,11 +2206,11 @@ blockquote > svg.hm,
 .idea > svg.hm {
   --hm: var(--gold);
 }
-blockquote,
-.idea {
+blockquote:where(.hm-ready),
+.idea:where(.hm-ready) {
   border-left-color: transparent;
 }
-.wave li.mine {
+.wave li.mine:where(.hm-ready) {
   box-shadow: none;
 }
 .badge > svg.hm,
@@ -2089,7 +2225,7 @@ blockquote,
 }
 
 /* The active tab of the bottom bar: a red pencil underline */
-.tabs a.active {
+.tabs a.active:where(.hm-ready) {
   background: none;
 }
 .tabs a.active > svg.hm {
@@ -2097,14 +2233,14 @@ blockquote,
 }
 
 /* Form fields: the frame is laid over them */
-.select,
-.textarea,
-.input {
+.select:where(.hm-ready),
+.textarea:where(.hm-ready),
+.input:where(.hm-ready) {
   border-color: transparent;
 }
-.select:focus,
-.textarea:focus,
-.input:focus {
+.select:where(.hm-ready):focus,
+.textarea:where(.hm-ready):focus,
+.input:where(.hm-ready):focus {
   border-color: transparent;
   box-shadow: none;
 }
@@ -2951,6 +3087,174 @@ svg.hm-field {
   font-size: 0.78rem;
 }
 
+/* Single floating mascot guide over the app */
+.mascot-fab {
+  position: fixed;
+  z-index: 12;
+  right: max(1.2rem, calc(50% - 16.75rem));
+  bottom: calc(5.5rem + env(safe-area-inset-bottom));
+  width: 3.7rem;
+  height: 3.7rem;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--paper);
+  border: 1.5px solid var(--rule);
+  cursor: pointer;
+  filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.38));
+  transform: rotate(-3deg);
+}
+.mascot-fab:where(.hm-ready) {
+  background: none;
+  border: none;
+  border-radius: 0;
+}
+.mascot-fab-clip {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  overflow: hidden;
+  -webkit-clip-path: circle(46% at 50% 50%);
+  clip-path: circle(46% at 50% 50%);
+}
+.mascot-fab mascot-art {
+  display: block;
+  width: 100%;
+  transform: translateY(-2%) scale(1.01);
+  transform-origin: 50% 50%;
+}
+.mascot-backdrop {
+  z-index: 34;
+}
+.mascot-modal {
+  position: fixed;
+  z-index: 35;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
+  width: min(24rem, calc(100% - 1.6rem));
+  padding: 1.2rem 1.1rem;
+  background-color: var(--paper);
+  background-image: var(--paper-grain, none);
+  background-size: 128px 128px;
+  color: var(--ink);
+  border: 1.5px solid var(--stamp);
+  border-radius: 3px;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.55rem;
+  text-align: center;
+}
+.mascot-modal:where(.hm-ready) {
+  border-color: transparent;
+}
+.mascot-modal > svg.hm {
+  --hm: var(--stamp);
+}
+.mascot-modal-head mascot-art {
+  display: block;
+  width: 6.2rem;
+}
+.mascot-modal-text {
+  margin: 0;
+  font-size: 1rem;
+}
+.mascot-modal-hint {
+  margin: 0 0 0.2rem;
+}
+.mascot-modal-actions {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  margin-top: 0.2rem;
+}
+.mascot-toast-card {
+  position: fixed;
+  z-index: 15;
+  left: 50%;
+  bottom: calc(4.8rem + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  width: min(34.5rem, calc(100% - 1.2rem));
+  padding: 0.85rem 0.95rem;
+  background-color: var(--paper);
+  background-image: var(--paper-grain, none);
+  background-size: 128px 128px;
+  color: var(--ink);
+  border: 1.5px solid var(--rule);
+  border-radius: 3px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.36);
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+.mascot-toast-card:where(.hm-ready) {
+  border-color: transparent;
+}
+.mascot-toast-card > svg.hm {
+  --hm: var(--ink-2);
+}
+.mascot-toast-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+}
+.mascot-toast-art {
+  flex: none;
+  width: 3.6rem;
+}
+.btn-reset {
+  padding: 0;
+  border: none;
+  background: none;
+  cursor: pointer;
+}
+.mascot-toast-art mascot-art {
+  display: block;
+  width: 100%;
+}
+.mascot-toast-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.mascot-toast-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.mascot-close {
+  border: none;
+  background: none;
+  color: var(--ink-2);
+  font-size: 1rem;
+  line-height: 1;
+  padding: 0.15rem 0.3rem;
+  cursor: pointer;
+}
+.mascot-toast-text {
+  margin: 0;
+  font-size: 0.95rem;
+}
+.mascot-toast-actions .btn,
+.mascot-guide-actions .btn {
+  padding: 0.5rem 0.85rem;
+  font-size: 0.86rem;
+}
+.mascot-guide-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
 /* Loading screen of the scene (tree3d/tree-3d.ts): chalk doodles on the night */
 .doodle > svg.hm,
 .load-bar > svg.hm,
@@ -2961,10 +3265,10 @@ svg.hm-field {
 }
 
 /* Free boiling (handmade.ts, FREE_BOIL): the variants are layers whose opacity the compositor
-   switches (Web Animations on one clock, see freeShow), so nothing is redrawn and the drawings
-   keep boiling while the page is busy building the scene */
+   switches (Web Animations on one clock, see freeShow). Active animations are promoted on demand
+   without keeping permanent compositor layers across every button while scrolling. */
 svg.hm.hm-free {
-  will-change: opacity;
+  will-change: auto;
 }
 
 /* Time of day: where the sun is counted for */
@@ -3047,13 +3351,18 @@ svg.hm.hm-free {
 .sign-in:not(:has(.sign-in-google:not(:empty), .sign-in-telegram iframe)) .sign-in-or {
   display: none;
 }
-/* Theme and settings: square icon buttons as tall as the old text button */
-.imprint-tools {
-  display: flex;
-  gap: 0.5rem;
+/* Theme and settings: two paper bookmarks pinned to the top edge of the sheet */
+.sheet-pins {
+  position: relative;
+  z-index: 2;
+  flex-direction: row !important;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 0.65rem !important;
+  margin: -0.2rem 0 -0.65rem;
 }
 .theme-toggle.icon-btn {
-  --icon-btn: 1.8rem;
+  --icon-btn: 2rem;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -3063,6 +3372,258 @@ svg.hm.hm-free {
   font-size: 1.15rem;
   line-height: 1;
   text-decoration: none;
+  color: var(--ink);
+}
+.pin-tag {
+  position: relative;
+  border-radius: 3px;
+  background: var(--paper);
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.2);
+  transform: rotate(-2.5deg);
+}
+.pin-tag:nth-child(2) {
+  transform: rotate(2.5deg);
+}
+.sheet-close-pin {
+  position: fixed;
+  top: max(0.85rem, env(safe-area-inset-top));
+  right: max(0.85rem, calc(50% - 17.15rem));
+  z-index: 33;
+  transform: rotate(2deg);
+  transition:
+    opacity 0.14s ease,
+    transform 0.14s ease;
+}
+.sheet-close-pin.closing {
+  opacity: 0;
+  pointer-events: none;
+}
+.sheet-close-pin > svg.hm {
+  --hm: var(--ink);
+}
+.pin-tag::before {
+  content: '';
+  position: absolute;
+  z-index: 2;
+  top: -0.18rem;
+  left: 50%;
+  width: 0.34rem;
+  height: 0.34rem;
+  border-radius: 50%;
+  background: var(--stamp);
+  transform: translateX(-50%);
+  opacity: 0.92;
+  pointer-events: none;
+}
+.pin-tag:where(.hm-ready) {
+  background: none;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.26));
+}
+:root[data-theme='dark'] .pin-tag:where(.hm-ready) {
+  filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.55));
+}
+.sheet-pins .theme-toggle > svg.hm {
+  --hm: var(--ink);
+}
+.pin-tag.active,
+.sheet-pins .pin-tag.active > svg.hm {
+  color: var(--stamp);
+  --hm: var(--stamp);
+}
+
+/* Rolled paper scroll edge shown when opening/closing sections, sheets and dialogs */
+.paper-roll {
+  position: fixed;
+  z-index: 9;
+  top: 0;
+  left: 0;
+  height: 1.62rem;
+  opacity: 0;
+  pointer-events: none;
+  transform-origin: 50% 0%;
+  will-change: transform, opacity;
+}
+.paper-roll::after {
+  content: '';
+  position: absolute;
+  left: 2%;
+  right: 2%;
+  top: 90%;
+  height: 14px;
+  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.24), transparent);
+  pointer-events: none;
+}
+.paper-roll.side-bottom {
+  transform-origin: 50% 100%;
+}
+.paper-roll.side-bottom::after {
+  top: auto;
+  bottom: 90%;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.24), transparent);
+}
+.paper-roll.side-left,
+.paper-roll.side-right {
+  width: 1.62rem;
+  height: auto;
+  transform-origin: 0% 50%;
+}
+.paper-roll.side-left::after {
+  top: 2%;
+  bottom: 2%;
+  left: 90%;
+  right: auto;
+  width: 14px;
+  height: auto;
+  background: linear-gradient(to right, rgba(0, 0, 0, 0.24), transparent);
+}
+.paper-roll.side-right {
+  transform-origin: 50% 50%;
+}
+.paper-roll.side-right::after {
+  top: 2%;
+  bottom: 2%;
+  right: 90%;
+  left: auto;
+  width: 14px;
+  height: auto;
+  background: linear-gradient(to left, rgba(0, 0, 0, 0.24), transparent);
+}
+.page-roll {
+  left: 50%;
+  width: min(36rem, 100%);
+  transform: translate3d(-50%, 0, 0);
+}
+.paper-crumple-fx {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 6;
+}
+@media (min-width: 37rem) {
+  .page-roll {
+    width: min(36rem, calc(100% - 0.9rem));
+  }
+}
+.hm-frozen,
+.hm-frozen *,
+.hm-frozen *::before,
+.hm-frozen *::after {
+  animation-play-state: paused !important;
+  transition: none !important;
+}
+:root[data-theme='dark'] .paper-roll::after {
+  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.45), transparent);
+}
+:root[data-theme='dark'] .paper-roll.side-bottom::after {
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.45), transparent);
+}
+:root[data-theme='dark'] .paper-roll.side-left::after {
+  background: linear-gradient(to right, rgba(0, 0, 0, 0.45), transparent);
+}
+:root[data-theme='dark'] .paper-roll.side-right::after {
+  background: linear-gradient(to left, rgba(0, 0, 0, 0.45), transparent);
+}
+.paper-roll-core {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  background-image:
+    var(--roll-grain, var(--paper-grain, none)), var(--roll-grain, var(--paper-grain, none)),
+    linear-gradient(
+      180deg,
+      var(--paper-3) 0%,
+      color-mix(in srgb, var(--paper) 55%, #fff 45%) 28%,
+      var(--paper) 58%,
+      var(--paper-2) 82%,
+      var(--paper-3) 100%
+    );
+  background-size:
+    128px 128px,
+    83px 83px,
+    100% 100%;
+  background-position:
+    0 0,
+    29px 13px,
+    0 0;
+  background-repeat: repeat, repeat, no-repeat;
+  box-shadow:
+    inset 0 2px 3px rgba(255, 255, 255, 0.45),
+    inset 0 -3px 5px rgba(0, 0, 0, 0.14);
+}
+.paper-roll.side-left .paper-roll-core,
+.paper-roll.side-right .paper-roll-core {
+  background-image:
+    var(--roll-grain, var(--paper-grain, none)), var(--roll-grain, var(--paper-grain, none)),
+    linear-gradient(
+      90deg,
+      var(--paper-3) 0%,
+      color-mix(in srgb, var(--paper) 55%, #fff 45%) 28%,
+      var(--paper) 58%,
+      var(--paper-2) 82%,
+      var(--paper-3) 100%
+    );
+  box-shadow:
+    inset 2px 0 3px rgba(255, 255, 255, 0.45),
+    inset -3px 0 5px rgba(0, 0, 0, 0.14);
+}
+.paper-roll.side-right .paper-roll-core {
+  background-image:
+    var(--roll-grain, var(--paper-grain, none)), var(--roll-grain, var(--paper-grain, none)),
+    linear-gradient(
+      270deg,
+      var(--paper-3) 0%,
+      color-mix(in srgb, var(--paper) 55%, #fff 45%) 28%,
+      var(--paper) 58%,
+      var(--paper-2) 82%,
+      var(--paper-3) 100%
+    );
+  box-shadow:
+    inset -2px 0 3px rgba(255, 255, 255, 0.45),
+    inset 3px 0 5px rgba(0, 0, 0, 0.14);
+}
+:root[data-theme='dark'] .paper-roll-core {
+  background-image:
+    var(--roll-grain, var(--paper-grain, none)), var(--roll-grain, var(--paper-grain, none)),
+    linear-gradient(180deg, #161921 0%, #3d4252 28%, #2b2f3b 62%, #171a22 100%);
+  box-shadow:
+    inset 0 2px 3px rgba(255, 255, 255, 0.08),
+    inset 0 -3px 5px rgba(0, 0, 0, 0.45);
+}
+:root[data-theme='dark'] .paper-roll.side-left .paper-roll-core {
+  background-image:
+    var(--roll-grain, var(--paper-grain, none)), var(--roll-grain, var(--paper-grain, none)),
+    linear-gradient(90deg, #161921 0%, #3d4252 28%, #2b2f3b 62%, #171a22 100%);
+  box-shadow:
+    inset 2px 0 3px rgba(255, 255, 255, 0.08),
+    inset -3px 0 5px rgba(0, 0, 0, 0.45);
+}
+:root[data-theme='dark'] .paper-roll.side-right .paper-roll-core {
+  background-image:
+    var(--roll-grain, var(--paper-grain, none)), var(--roll-grain, var(--paper-grain, none)),
+    linear-gradient(270deg, #161921 0%, #3d4252 28%, #2b2f3b 62%, #171a22 100%);
+  box-shadow:
+    inset -2px 0 3px rgba(255, 255, 255, 0.08),
+    inset 3px 0 5px rgba(0, 0, 0, 0.45);
+}
+.paper-roll-ink {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.hm-roll-svg {
+  display: block;
+  overflow: visible;
+  --hm: var(--rule);
+}
+.hm-roll-end {
+  fill: var(--paper-2);
+  opacity: 0.92;
 }
 .identities {
   list-style: none;

@@ -15,6 +15,7 @@ If that identity already has its own account, the answer offers a merge: a short
 
 import hashlib
 import logging
+import secrets
 import time
 from collections import defaultdict, deque
 from datetime import timedelta
@@ -44,6 +45,7 @@ router = APIRouter()
 GOOGLE_TOKEN_TTL_S = 3600
 
 MERGE_TTL = 15 * 60
+HANDOFF_TTL_S = 120
 
 # Codes to one IP: a few people behind one address are fine, a spammer is not
 EMAIL_PER_IP = 8
@@ -489,6 +491,45 @@ async def logout(principal: CurrentPrincipal) -> None:
     user = await accounts.get_user(principal)
     if user and principal.session_id:
         await sessions.end(user, principal.session_id)
+
+
+class HandoffIn(BaseModel):
+    code: str = Field(max_length=1024)
+
+
+@router.post("/api/auth/handoff/start")
+async def handoff_start(user: AnyUser, principal: CurrentPrincipal) -> dict:
+    """Short-lived one-time code to continue the Mini App session in the system browser."""
+    _ = user
+    code = auth.sign(
+        {
+            "k": principal.kind,
+            "v": principal.key,
+            "fn": principal.first_name,
+            "iat": int(time.time()),
+            "jti": secrets.token_hex(8),
+            "exp": int(time.time()) + HANDOFF_TTL_S,
+        },
+        BOT_TOKEN,
+        "handoff",
+    )
+    return {"code": code}
+
+
+@router.post("/api/auth/handoff")
+async def handoff(body: HandoffIn, request: Request) -> dict:
+    try:
+        payload = auth.unsign(body.code, BOT_TOKEN, "handoff")
+    except auth.AuthError as err:
+        raise HTTPException(status_code=401, detail=str(err)) from err
+    await _once(body.code, HANDOFF_TTL_S)
+    principal = auth.Principal(
+        kind=payload["k"],
+        key=payload["v"],
+        first_name=payload.get("fn"),
+        issued_at=int(payload.get("iat", 0)),
+    )
+    return await _token(principal, request)
 
 
 # ====== Notifications ====== #

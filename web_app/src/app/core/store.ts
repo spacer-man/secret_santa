@@ -1,9 +1,27 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { CanActivateFn, Router } from '@angular/router';
-import { Api, Config, Gift, Me, Stats } from './api';
+import { Api, ApiError, Config, Delivery, Gift, Me, MyWish, Stats } from './api';
 import { Telegram } from './telegram';
 
 const REF_KEY = 'santa.ref';
+let earlyHandoff: string | null = null;
+
+/** Extracts and strips `#handoff=...` before Angular Router captures the initial hash */
+export function takeHandoffCode(): string | null {
+  if (!location.hash) return null;
+  const params = new URLSearchParams(location.hash.slice(1));
+  const code = params.get('handoff');
+  if (!code) return null;
+  params.delete('handoff');
+  const restHash = params.toString();
+  history.replaceState(
+    null,
+    '',
+    location.pathname + location.search + (restHash ? '#' + restHash : ''),
+  );
+  earlyHandoff = code;
+  return code;
+}
 
 /** App-wide state */
 @Injectable({ providedIn: 'root' })
@@ -15,6 +33,8 @@ export class Store {
   readonly me = signal<Me | null>(null);
   readonly stats = signal<Stats | null>(null);
   readonly gift = signal<Gift | null>(null);
+  readonly wishes = signal<MyWish[] | null>(null);
+  readonly inbox = signal<Delivery[] | null>(null);
   readonly toast = signal<string | null>(null);
 
   /** Ticks every second: drives countdowns */
@@ -57,16 +77,49 @@ export class Store {
   }
 
   private async doLoad(): Promise<void> {
-    const [config] = await Promise.all([this.api.config(), this.refreshStats()]);
+    const [config] = await Promise.all([
+      this.api.config(),
+      this.refreshStats(),
+      this.consumeHandoff(),
+    ]);
     this.config.set(config);
     if (this.api.canAuth) {
       try {
         this.me.set(await this.api.me());
-      } catch {
+      } catch (err) {
         this.me.set(null);
+        // Transient network / 5xx errors must not bounce a signed-in user to /login
+        if (!(err instanceof ApiError && err.status === 401)) throw err;
       }
-      if (this.registered()) await this.refreshGift();
+      if (this.registered()) {
+        await this.refreshGift();
+        this.warmSecondary();
+      }
     }
+  }
+
+  /** Exchanges a one-time handoff code from the Mini App into a browser session */
+  private async consumeHandoff(): Promise<void> {
+    if (this.tg.isMiniApp) {
+      earlyHandoff = null;
+      return;
+    }
+    const code = earlyHandoff ?? takeHandoffCode();
+    earlyHandoff = null;
+    if (!code) return;
+    try {
+      await this.api.loginHandoff(code);
+    } catch {}
+  }
+
+  /** Prefetches secondary tab lists in idle time so tab switches render immediately */
+  private warmSecondary(): void {
+    const run = () => {
+      if (this.wishes() === null) void this.refreshWishes().catch(() => {});
+      if (this.inbox() === null) void this.refreshInbox().catch(() => {});
+    };
+    if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: 3000 });
+    else setTimeout(run, 1000);
   }
 
   async refreshStats(): Promise<void> {
@@ -79,6 +132,18 @@ export class Store {
     try {
       this.gift.set(await this.api.gift());
     } catch {}
+  }
+
+  async refreshWishes(): Promise<MyWish[]> {
+    const list = await this.api.wishes();
+    this.wishes.set(list);
+    return list;
+  }
+
+  async refreshInbox(): Promise<Delivery[]> {
+    const list = await this.api.inbox();
+    this.inbox.set(list);
+    return list;
   }
 
   showToast(text: string): void {

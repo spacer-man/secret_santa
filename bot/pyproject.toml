@@ -5,32 +5,32 @@ description = "Funny new year pet project"
 readme = "README.md"
 requires-python = ">=3.13.8"
 dependencies = [
-    "aiogram>=3.22.0",
-    "apscheduler>=3.11.2",
-    "asyncpg>=0.31.0",
-    "fastapi>=0.123.4",
-    "pydantic>=2.11.10",
-    "pydantic-settings>=2.12.0",
-    "pyjwt[crypto]>=2.15.1",
-    "python-multipart>=0.0.33",
-    "pytz>=2025.2",
-    "pywebpush>=2.5.0",
-    "pyyaml>=6.0.3",
-    "redis>=7.1.0",
-    "sqlalchemy>=2.0.44",
-    "sqlmodel>=0.0.27",
-    "uuid7>=0.1.0",
-    "uvicorn>=0.54.0",
+  "aiogram>=3.22.0",
+  "apscheduler>=3.11.2",
+  "asyncpg>=0.31.0",
+  "fastapi>=0.123.4",
+  "pydantic>=2.11.10",
+  "pydantic-settings>=2.12.0",
+  "pyjwt[crypto]>=2.15.1",
+  "python-multipart>=0.0.33",
+  "pytz>=2025.2",
+  "pywebpush>=2.5.0",
+  "pyyaml>=6.0.3",
+  "redis>=7.1.0",
+  "sqlalchemy>=2.0.44",
+  "sqlmodel>=0.0.27",
+  "uuid7>=0.1.0",
+  "uvicorn>=0.54.0",
 ]
 
 
 [dependency-groups]
 dev = [
-    "aiosqlite>=0.22.0",
-    "httpx>=0.28.1",
-    "pytest>=8.4",
-    "ruff>=0.14",
-    "ty>=0.0.1a30",
+  "aiosqlite>=0.22.0",
+  "httpx>=0.28.1",
+  "pytest>=8.4",
+  "ruff>=0.14",
+  "ty>=0.0.1a30",
 ]
 
 
@@ -41,28 +41,39 @@ src = ["src", "tests"]
 
 [tool.ruff.lint]
 select = [
-    "E", "W",   # pycodestyle
-    "F",        # pyflakes
-    "I",        # isort
-    "UP",       # pyupgrade
-    "B",        # bugbear
-    "SIM",      # simplify
-    "ASYNC",    # asyncio pitfalls
-    "RUF",      # ruff-specific
+  "E",
+  "W", # pycodestyle
+  "F", # pyflakes
+  "I", # isort
+  "UP", # pyupgrade
+  "B", # bugbear
+  "SIM", # simplify
+  "ASYNC", # asyncio pitfalls
+  "RUF", # ruff-specific
 ]
 ignore = [
-    "E501",                       # line length: the formatter handles it
-    "B008",                       # FastAPI Depends()/Query() in defaults
-    "RUF001", "RUF002", "RUF003", # Cyrillic letters in strings/comments are fine
+  "E501", # line length: the formatter handles it
+  "B008", # FastAPI Depends()/Query() in defaults
+  "RUF001",
+  "RUF002",
+  "RUF003", # Cyrillic letters in strings/comments are fine
 ]
 
 [tool.ruff.lint.isort]
 known-first-party = [
-    "api", "configs", "db", "handlers", "middlewares", "repos", "services", "setup", "timezones",
+  "api",
+  "configs",
+  "db",
+  "handlers",
+  "middlewares",
+  "repos",
+  "services",
+  "setup",
+  "timezones",
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/*" = ["E402"]           # tests set env vars before importing the app
+"tests/*" = ["E402"] # tests set env vars before importing the app
 
 [tool.ruff.format]
 quote-style = "double"

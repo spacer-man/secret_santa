@@ -9,15 +9,20 @@ const HASHED_RE = /[.-][A-Z0-9]{8}\.(?:js|css|woff2?)$/;
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE).then((c) => c.add('/index.html')).catch(() => {}).then(() => self.skipWaiting())
+    caches
+      .open(CACHE)
+      .then((c) => c.add('/index.html'))
+      .catch(() => {})
+      .then(() => self.skipWaiting()),
   );
 });
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys()
+    caches
+      .keys()
       .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
-      .then(() => self.clients.claim())
+      .then(() => self.clients.claim()),
   );
 });
 
@@ -36,7 +41,7 @@ self.addEventListener('fetch', (event) => {
           if (res.ok) caches.open(CACHE).then((c) => c.put('/index.html', copy));
           return res;
         })
-        .catch(() => caches.match('/index.html'))
+        .catch(() => caches.match('/index.html')),
     );
     return;
   }
@@ -52,7 +57,7 @@ self.addEventListener('fetch', (event) => {
           }
           return res;
         });
-      })
+      }),
     );
     return;
   }
@@ -68,7 +73,7 @@ self.addEventListener('fetch', (event) => {
           }
           return res;
         })
-        .catch(() => caches.match(req).then((hit) => hit || Response.error()))
+        .catch(() => caches.match(req).then((hit) => hit || Response.error())),
     );
   }
 });
@@ -88,7 +93,7 @@ self.addEventListener('push', (event) => {
       icon: '/icons/icon-192.png',
       badge: '/icons/icon-192.png',
       data: { url: data.url || '/' },
-    })
+    }),
   );
 });
 
@@ -99,9 +104,12 @@ self.addEventListener('notificationclick', (event) => {
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((wins) => {
       const win = wins.find((w) => new URL(w.url).origin === self.location.origin);
-      if (win) return win.focus().then((w) => w.navigate(url)).catch(() => self.clients.openWindow(url));
+      if (win)
+        return win
+          .focus()
+          .then((w) => w.navigate(url))
+          .catch(() => self.clients.openWindow(url));
       return self.clients.openWindow(url);
-    })
+    }),
   );
 });
-

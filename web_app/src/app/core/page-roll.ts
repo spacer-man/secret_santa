@@ -208,8 +208,7 @@ function animateRoll(spec: RollSpec): () => void {
           lastPopStep = stepIdx;
           fx.applyStep(stepIdx);
         }
-        const op =
-          dir === 'in' ? '1' : p > 0.85 ? String(Math.max(0, 1 - (p - 0.85) / 0.15)) : '1';
+        const op = dir === 'in' ? '1' : p > 0.85 ? String(Math.max(0, 1 - (p - 0.85) / 0.15)) : '1';
         if (op !== lastPopOp) {
           lastPopOp = op;
           el.style.opacity = op;
@@ -356,9 +355,7 @@ function animateRoll(spec: RollSpec): () => void {
         const visH = Math.max(0, y - cur.top);
         const scaleY = dir === 'out' ? 0.65 + 0.45 * e : 1.1 - 0.55 * e;
         const rollTop =
-          dir === 'out'
-            ? Math.max(yEnd, y - 10 * e)
-            : Math.max(yStart, y - 8 * (1 - 0.35 * e));
+          dir === 'out' ? Math.max(yEnd, y - 10 * e) : Math.max(yStart, y - 8 * (1 - 0.35 * e));
         el.style.clipPath =
           (p >= 1 && dir === 'out') || (p === 0 && dir === 'in' && overshoot <= 0)
             ? 'inset(0px 0px 100% 0px)'

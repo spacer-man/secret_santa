@@ -287,12 +287,7 @@ function bakeSpriteSet(host: HTMLElement): HTMLCanvasElement[] {
       ctx.fillStyle = hi;
       for (let i = 0; i < 60; i++) {
         ctx.globalAlpha = g.wadOpNum * (0.04 + hash01(i * 7 + stepIdx) * 0.05);
-        ctx.fillRect(
-          hash01(i * 19 + 3) * SPRITE_W,
-          hash01(i * 31 + 11) * SPRITE_H,
-          2,
-          2,
-        );
+        ctx.fillRect(hash01(i * 19 + 3) * SPRITE_W, hash01(i * 31 + 11) * SPRITE_H, 2, 2);
       }
     }
 

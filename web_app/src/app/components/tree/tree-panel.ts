@@ -1,4 +1,12 @@
-import { Component, DestroyRef, ElementRef, computed, inject, signal, viewChild } from '@angular/core';
+import {
+  Component,
+  DestroyRef,
+  ElementRef,
+  computed,
+  inject,
+  signal,
+  viewChild,
+} from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { KeyValuePipe } from '@angular/common';
 import { NavigationEnd, Router } from '@angular/router';
@@ -182,11 +190,7 @@ function readSeen(): Record<string, string> | null {
 
     @if (sheet(); as s) {
       @let sheetKey =
-        s.kind === 'pad'
-          ? 'pad:' + s.corner
-          : s.kind === 'ball'
-            ? 'ball:' + s.ball.id
-            : s.kind;
+        s.kind === 'pad' ? 'pad:' + s.corner : s.kind === 'ball' ? 'ball:' + s.ball.id : s.kind;
       @for (k of [sheetKey]; track k) {
         <div
           #sheetBackdrop
@@ -210,10 +214,316 @@ function readSeen(): Record<string, string> | null {
           [paperRollSide]="side"
           role="dialog"
         >
-        @if (!tall) {
+          @if (!tall) {
+            <button
+              type="button"
+              class="sheet-x"
+              (click)="closeSheet()"
+              [attr.aria-label]="i18n.t('close')"
+              [title]="i18n.t('close')"
+            >
+              ✕
+            </button>
+          }
+          @switch (s.kind) {
+            @case ('ball') {
+              @if (s.kind === 'ball') {
+                <div class="pop-scroll">
+                  <svg viewBox="-40 -40 80 80" class="sheet-ball">
+                    <defs ballDefs></defs>
+                    <g
+                      ballArt
+                      [color]="s.ball.color"
+                      [pattern]="s.ball.pattern"
+                      [state]="s.ball.state"
+                    ></g>
+                  </svg>
+                  <p>{{ stateText(s.ball) }}</p>
+                  @if (s.wish) {
+                    <p class="wish-text quote">{{ s.wish.text }}</p>
+                    @if (s.wish.feedback.recipients) {
+                      <div class="feedback">
+                        @for (r of s.wish.feedback.reactions | keyvalue; track r.key) {
+                          <span class="chip">{{ r.key }} {{ r.value }}</span>
+                        }
+                      </div>
+                      @for (reply of s.wish.feedback.replies; track $index) {
+                        <blockquote>💌 {{ reply }}</blockquote>
+                      }
+                    }
+                  }
+                </div>
+              }
+            }
+            @case ('star') {
+              <div class="sheet-emoji">{{ tree()?.level === 10 ? '🌟' : '⭐' }}</div>
+              <p>{{ tree()?.level === 10 ? i18n.t('starOn') : i18n.t('starOff') }}</p>
+            }
+            @case ('pad') {
+              @if (s.kind === 'pad') {
+                <div class="sheet-emoji">
+                  @if (s.item && shop.image(s.item); as src) {
+                    <img class="sheet-figure" [src]="src" alt="" />
+                  } @else {
+                    {{ s.item ? shop.icon(s.item) : '✨' }}
+                  }
+                </div>
+                <h2>{{ cornerName(s.corner) }}</h2>
+                @if (s.item && !padReplacing()) {
+                  <p class="muted">
+                    <b>{{ shop.name(s.item) }}.</b> {{ i18n.t('padTaken') }}
+                  </p>
+                  <button class="btn btn-primary wide" (click)="padReplacing.set(true)">
+                    {{ i18n.t('padReplace') }}
+                  </button>
+                  <button
+                    class="btn btn-secondary wide"
+                    [disabled]="shop.busy()"
+                    (click)="padRemove(s.item, s.pad)"
+                  >
+                    {{ i18n.t('padRemove') }}
+                  </button>
+                } @else if (shop.spare().length) {
+                  <p class="muted">{{ i18n.t('padFree') }}</p>
+                  @for (f of shop.spare(); track f.key) {
+                    <button
+                      class="btn btn-secondary wide pad-pick"
+                      [disabled]="shop.busy()"
+                      (click)="padPick(s.pad, f.key, !!s.item)"
+                    >
+                      @if (shop.image(f.key); as src) {
+                        <img class="pick-figure" [src]="src" alt="" />
+                      } @else {
+                        {{ shop.icon(f.key) }}
+                      }
+                      {{ shop.name(f.key) }}
+                      @if (shop.spareCount(f) > 1) {
+                        ×{{ shop.spareCount(f) }}
+                      }
+                      — {{ i18n.t(s.item ? 'padPutHere' : 'padTry') }}
+                    </button>
+                  }
+                  @if (padReplacing()) {
+                    <button class="btn btn-ghost wide" (click)="padReplacing.set(false)">
+                      {{ i18n.t('padBack') }}
+                    </button>
+                  }
+                } @else {
+                  <p class="muted">{{ i18n.t('padFreeEmpty') }}</p>
+                  <button class="btn btn-primary wide" (click)="openShop()">
+                    🛍 {{ i18n.t('toShop') }}
+                  </button>
+                }
+              }
+            }
+            @case ('snow') {
+              <div class="sheet-emoji">🌨</div>
+              <h2>{{ i18n.t('snowfall') }}</h2>
+              <div class="snow-modes">
+                @for (m of snowModes; track m.key; let i = $index) {
+                  <button
+                    class="snow-mode"
+                    [class.selected]="shownSnow() === i"
+                    [class.locked]="!isUnlocked(i)"
+                    (click)="pickSnow(i)"
+                  >
+                    <span class="snow-icon">{{ m.icon }}</span>
+                    <span>{{ i18n.dict.snowModes[m.key] }}</span>
+                    @if (!isUnlocked(i)) {
+                      <small>🔒 {{ snowPriceText(i) }}</small>
+                    }
+                  </button>
+                }
+              </div>
+              @if (lockedSnow(); as locked) {
+                <p class="small muted">
+                  {{ i18n.t('snowLocked').replace('%s', '' + locked.price) }}
+                </p>
+                <button
+                  class="btn btn-primary wide"
+                  [disabled]="shop.busy() || locked.lack > 0"
+                  (click)="buySnow(locked.index)"
+                >
+                  {{ i18n.t('buyBtnFull').replace('%s', '' + locked.price) }}
+                </button>
+                @if (locked.lack > 0) {
+                  <p class="small lack">
+                    {{ i18n.t('notEnough').replace('%s', '' + locked.lack) }}
+                  </p>
+                }
+              }
+            }
+            @case ('daytime') {
+              <div class="sheet-emoji">{{ phaseIcons[daytime.phase()] }}</div>
+              <h2>{{ i18n.t('daytime') }}</h2>
+              <div class="snow-modes daytime-modes">
+                @for (m of daytimeModes; track m) {
+                  <button
+                    class="snow-mode"
+                    [class.selected]="daytime.mode() === m"
+                    (click)="daytime.set(m)"
+                  >
+                    <span class="snow-icon">{{ phaseIcons[m] }}</span>
+                    <span>{{ i18n.dict.daytimeModes[m] }}</span>
+                  </button>
+                }
+              </div>
+              <p class="small muted">
+                @if (daytime.mode() === 'auto') {
+                  {{ i18n.t('daytimeNow').replace('%s', daytime.clock()) }}
+                  {{ sunText() }}
+                } @else {
+                  {{ i18n.t('daytimeFixed') }}
+                }
+              </p>
+              @if (daytime.mode() === 'auto') {
+                <!-- Where the sun is counted for: the timezone's city, or a place picked here -->
+                <div class="place-row">
+                  <span>
+                    📍 <b>{{ placeName() }}</b> · {{ daytime.placeTimezone() }}
+                    <small class="muted">{{
+                      i18n.dict.placeSources[daytime.place().source]
+                    }}</small>
+                  </span>
+                  @if (!placeOpen()) {
+                    <button class="btn btn-ghost" (click)="placeOpen.set(true)">
+                      {{ i18n.t('placeChange') }}
+                    </button>
+                  }
+                </div>
+                @if (pendingPlace(); as p) {
+                  <div class="place-pick note place-ask">
+                    <p class="small">
+                      {{
+                        i18n
+                          .t('placeAsk')
+                          .replace('%c', placeTitle(p.place))
+                          .replace('%n', p.timezone)
+                          .replace('%o', store.me()?.timezone ?? '')
+                      }}
+                    </p>
+                    <button class="btn btn-primary wide" (click)="answerPlace(true)">
+                      {{ i18n.t('placeAskYes').replace('%n', p.timezone) }}
+                    </button>
+                    <button class="btn btn-ghost wide" (click)="answerPlace(false)">
+                      {{ i18n.t('placeAskNo').replace('%o', store.me()?.timezone ?? '') }}
+                    </button>
+                  </div>
+                } @else if (placeOpen()) {
+                  <div class="place-pick">
+                    <input
+                      class="textarea place-input"
+                      type="search"
+                      autocomplete="off"
+                      [placeholder]="i18n.t('placeSearch')"
+                      (input)="searchCity($any($event.target).value)"
+                    />
+                    @for (c of cityHits(); track c.en) {
+                      <button class="btn btn-secondary wide" (click)="pickCity(c)">
+                        {{ lang === 'ru' ? c.ru : c.en }}
+                      </button>
+                    }
+                    @if (cityQuery() && !cityHits().length) {
+                      <p class="small muted">{{ i18n.t('placeNotFound') }}</p>
+                    }
+                    <button
+                      class="btn btn-secondary wide"
+                      [disabled]="locating()"
+                      (click)="geolocate()"
+                    >
+                      🛰 {{ i18n.t(locating() ? 'placeLocating' : 'placeGeo') }}
+                    </button>
+                    @if (geoError(); as err) {
+                      <p class="small lack">{{ i18n.dict.placeGeoErrors[err] }}</p>
+                    }
+                    @if (daytime.place().source === 'city' || daytime.place().source === 'geo') {
+                      <button class="btn btn-ghost wide" (click)="resetPlace()">
+                        {{ i18n.t('placeReset') }}
+                      </button>
+                    }
+                    <p class="small muted">🔒 {{ i18n.t('placePrivate') }}</p>
+                  </div>
+                }
+              }
+            }
+            @case ('lights') {
+              <h3 class="compact-title">🏠 {{ i18n.t('cabinLights') }}</h3>
+              <div class="skin-strip">
+                <button
+                  class="snow-mode"
+                  [class.selected]="!shownLights()"
+                  (click)="pickLights(null)"
+                >
+                  <span class="snow-icon">🌑</span>
+                  <span>{{ i18n.dict.lightSkins['none'] }}</span>
+                </button>
+                @for (l of lightSkins; track l) {
+                  <button
+                    class="snow-mode"
+                    [class.selected]="shownLights() === l"
+                    [class.locked]="!ownsLights(l)"
+                    (click)="pickLights(l)"
+                  >
+                    <span class="snow-icon">{{ lightIcons[l] }}</span>
+                    <span>{{ i18n.dict.lightSkins[l] }}</span>
+                    @if (!ownsLights(l)) {
+                      <small>🔒 {{ lightsPrice(l) }}</small>
+                    }
+                  </button>
+                }
+              </div>
+              @if (lockedLights(); as locked) {
+                <div class="buy-row">
+                  <span class="small muted">{{
+                    i18n.t('lightsLocked').replace('%s', '' + locked.price)
+                  }}</span>
+                  <button
+                    class="btn btn-primary"
+                    [disabled]="shop.busy() || locked.lack > 0"
+                    (click)="buyLights(locked.key)"
+                  >
+                    {{
+                      locked.lack > 0
+                        ? i18n.t('notEnough').replace('%s', '' + locked.lack)
+                        : i18n.t('buyBtnFull').replace('%s', '' + locked.price)
+                    }}
+                  </button>
+                </div>
+              }
+            }
+            @case ('wallet') {
+              <div class="sheet-emoji">🍊</div>
+              <h2>{{ i18n.t('mandarins') }}: {{ tree()?.mandarins }}</h2>
+              <button class="btn btn-primary wide" (click)="openShop()">
+                {{ i18n.t('shopOpen') }}
+              </button>
+              <h3>{{ i18n.t('howToEarn') }}</h3>
+              <ul class="earn">
+                @for (r of rewards(); track r.reason) {
+                  <li>
+                    <span>{{ reasonText(r.reason) }}</span
+                    ><b>+{{ r.amount }} 🍊</b>
+                  </li>
+                }
+              </ul>
+              @if (s.kind === 'wallet' && s.history?.length) {
+                <h3>{{ i18n.t('history') }}</h3>
+                <ul class="earn">
+                  @for (tx of s.history; track $index) {
+                    <li>
+                      <span>{{ reasonText(tx.reason) }}</span
+                      ><b [class.neg]="tx.amount < 0">{{ signed(tx.amount) }}</b>
+                    </li>
+                  }
+                </ul>
+              }
+            }
+          }
+        </div>
+        @if (tall) {
           <button
-            type="button"
-            class="sheet-x"
+            class="theme-toggle icon-btn pin-tag sheet-close-pin"
+            [class.closing]="sheetClosing()"
             (click)="closeSheet()"
             [attr.aria-label]="i18n.t('close')"
             [title]="i18n.t('close')"
@@ -221,306 +531,6 @@ function readSeen(): Record<string, string> | null {
             ✕
           </button>
         }
-        @switch (s.kind) {
-          @case ('ball') {
-            @if (s.kind === 'ball') {
-              <div class="pop-scroll">
-                <svg viewBox="-40 -40 80 80" class="sheet-ball">
-                  <defs ballDefs></defs>
-                  <g
-                    ballArt
-                    [color]="s.ball.color"
-                    [pattern]="s.ball.pattern"
-                    [state]="s.ball.state"
-                  ></g>
-                </svg>
-                <p>{{ stateText(s.ball) }}</p>
-                @if (s.wish) {
-                  <p class="wish-text quote">{{ s.wish.text }}</p>
-                  @if (s.wish.feedback.recipients) {
-                    <div class="feedback">
-                      @for (r of s.wish.feedback.reactions | keyvalue; track r.key) {
-                        <span class="chip">{{ r.key }} {{ r.value }}</span>
-                      }
-                    </div>
-                    @for (reply of s.wish.feedback.replies; track $index) {
-                      <blockquote>💌 {{ reply }}</blockquote>
-                    }
-                  }
-                }
-              </div>
-            }
-          }
-          @case ('star') {
-            <div class="sheet-emoji">{{ tree()?.level === 10 ? '🌟' : '⭐' }}</div>
-            <p>{{ tree()?.level === 10 ? i18n.t('starOn') : i18n.t('starOff') }}</p>
-          }
-          @case ('pad') {
-            @if (s.kind === 'pad') {
-              <div class="sheet-emoji">
-                @if (s.item && shop.image(s.item); as src) {
-                  <img class="sheet-figure" [src]="src" alt="" />
-                } @else {
-                  {{ s.item ? shop.icon(s.item) : '✨' }}
-                }
-              </div>
-              <h2>{{ cornerName(s.corner) }}</h2>
-              @if (s.item && !padReplacing()) {
-                <p class="muted">
-                  <b>{{ shop.name(s.item) }}.</b> {{ i18n.t('padTaken') }}
-                </p>
-                <button class="btn btn-primary wide" (click)="padReplacing.set(true)">
-                  {{ i18n.t('padReplace') }}
-                </button>
-                <button
-                  class="btn btn-secondary wide"
-                  [disabled]="shop.busy()"
-                  (click)="padRemove(s.item, s.pad)"
-                >
-                  {{ i18n.t('padRemove') }}
-                </button>
-              } @else if (shop.spare().length) {
-                <p class="muted">{{ i18n.t('padFree') }}</p>
-                @for (f of shop.spare(); track f.key) {
-                  <button
-                    class="btn btn-secondary wide pad-pick"
-                    [disabled]="shop.busy()"
-                    (click)="padPick(s.pad, f.key, !!s.item)"
-                  >
-                    @if (shop.image(f.key); as src) {
-                      <img class="pick-figure" [src]="src" alt="" />
-                    } @else {
-                      {{ shop.icon(f.key) }}
-                    }
-                    {{ shop.name(f.key) }}
-                    @if (shop.spareCount(f) > 1) {
-                      ×{{ shop.spareCount(f) }}
-                    }
-                    — {{ i18n.t(s.item ? 'padPutHere' : 'padTry') }}
-                  </button>
-                }
-                @if (padReplacing()) {
-                  <button class="btn btn-ghost wide" (click)="padReplacing.set(false)">
-                    {{ i18n.t('padBack') }}
-                  </button>
-                }
-              } @else {
-                <p class="muted">{{ i18n.t('padFreeEmpty') }}</p>
-                <button class="btn btn-primary wide" (click)="openShop()">
-                  🛍 {{ i18n.t('toShop') }}
-                </button>
-              }
-            }
-          }
-          @case ('snow') {
-            <div class="sheet-emoji">🌨</div>
-            <h2>{{ i18n.t('snowfall') }}</h2>
-            <div class="snow-modes">
-              @for (m of snowModes; track m.key; let i = $index) {
-                <button
-                  class="snow-mode"
-                  [class.selected]="shownSnow() === i"
-                  [class.locked]="!isUnlocked(i)"
-                  (click)="pickSnow(i)"
-                >
-                  <span class="snow-icon">{{ m.icon }}</span>
-                  <span>{{ i18n.dict.snowModes[m.key] }}</span>
-                  @if (!isUnlocked(i)) {
-                    <small>🔒 {{ snowPriceText(i) }}</small>
-                  }
-                </button>
-              }
-            </div>
-            @if (lockedSnow(); as locked) {
-              <p class="small muted">{{ i18n.t('snowLocked').replace('%s', '' + locked.price) }}</p>
-              <button
-                class="btn btn-primary wide"
-                [disabled]="shop.busy() || locked.lack > 0"
-                (click)="buySnow(locked.index)"
-              >
-                {{ i18n.t('buyBtnFull').replace('%s', '' + locked.price) }}
-              </button>
-              @if (locked.lack > 0) {
-                <p class="small lack">{{ i18n.t('notEnough').replace('%s', '' + locked.lack) }}</p>
-              }
-            }
-          }
-          @case ('daytime') {
-            <div class="sheet-emoji">{{ phaseIcons[daytime.phase()] }}</div>
-            <h2>{{ i18n.t('daytime') }}</h2>
-            <div class="snow-modes daytime-modes">
-              @for (m of daytimeModes; track m) {
-                <button
-                  class="snow-mode"
-                  [class.selected]="daytime.mode() === m"
-                  (click)="daytime.set(m)"
-                >
-                  <span class="snow-icon">{{ phaseIcons[m] }}</span>
-                  <span>{{ i18n.dict.daytimeModes[m] }}</span>
-                </button>
-              }
-            </div>
-            <p class="small muted">
-              @if (daytime.mode() === 'auto') {
-                {{ i18n.t('daytimeNow').replace('%s', daytime.clock()) }}
-                {{ sunText() }}
-              } @else {
-                {{ i18n.t('daytimeFixed') }}
-              }
-            </p>
-            @if (daytime.mode() === 'auto') {
-              <!-- Where the sun is counted for: the timezone's city, or a place picked here -->
-              <div class="place-row">
-                <span>
-                  📍 <b>{{ placeName() }}</b> · {{ daytime.placeTimezone() }}
-                  <small class="muted">{{ i18n.dict.placeSources[daytime.place().source] }}</small>
-                </span>
-                @if (!placeOpen()) {
-                  <button class="btn btn-ghost" (click)="placeOpen.set(true)">
-                    {{ i18n.t('placeChange') }}
-                  </button>
-                }
-              </div>
-              @if (pendingPlace(); as p) {
-                <div class="place-pick note place-ask">
-                  <p class="small">
-                    {{
-                      i18n
-                        .t('placeAsk')
-                        .replace('%c', placeTitle(p.place))
-                        .replace('%n', p.timezone)
-                        .replace('%o', store.me()?.timezone ?? '')
-                    }}
-                  </p>
-                  <button class="btn btn-primary wide" (click)="answerPlace(true)">
-                    {{ i18n.t('placeAskYes').replace('%n', p.timezone) }}
-                  </button>
-                  <button class="btn btn-ghost wide" (click)="answerPlace(false)">
-                    {{ i18n.t('placeAskNo').replace('%o', store.me()?.timezone ?? '') }}
-                  </button>
-                </div>
-              } @else if (placeOpen()) {
-                <div class="place-pick">
-                  <input
-                    class="textarea place-input"
-                    type="search"
-                    autocomplete="off"
-                    [placeholder]="i18n.t('placeSearch')"
-                    (input)="searchCity($any($event.target).value)"
-                  />
-                  @for (c of cityHits(); track c.en) {
-                    <button class="btn btn-secondary wide" (click)="pickCity(c)">
-                      {{ lang === 'ru' ? c.ru : c.en }}
-                    </button>
-                  }
-                  @if (cityQuery() && !cityHits().length) {
-                    <p class="small muted">{{ i18n.t('placeNotFound') }}</p>
-                  }
-                  <button
-                    class="btn btn-secondary wide"
-                    [disabled]="locating()"
-                    (click)="geolocate()"
-                  >
-                    🛰 {{ i18n.t(locating() ? 'placeLocating' : 'placeGeo') }}
-                  </button>
-                  @if (geoError(); as err) {
-                    <p class="small lack">{{ i18n.dict.placeGeoErrors[err] }}</p>
-                  }
-                  @if (daytime.place().source === 'city' || daytime.place().source === 'geo') {
-                    <button class="btn btn-ghost wide" (click)="resetPlace()">
-                      {{ i18n.t('placeReset') }}
-                    </button>
-                  }
-                  <p class="small muted">🔒 {{ i18n.t('placePrivate') }}</p>
-                </div>
-              }
-            }
-          }
-          @case ('lights') {
-            <h3 class="compact-title">🏠 {{ i18n.t('cabinLights') }}</h3>
-            <div class="skin-strip">
-              <button
-                class="snow-mode"
-                [class.selected]="!shownLights()"
-                (click)="pickLights(null)"
-              >
-                <span class="snow-icon">🌑</span>
-                <span>{{ i18n.dict.lightSkins['none'] }}</span>
-              </button>
-              @for (l of lightSkins; track l) {
-                <button
-                  class="snow-mode"
-                  [class.selected]="shownLights() === l"
-                  [class.locked]="!ownsLights(l)"
-                  (click)="pickLights(l)"
-                >
-                  <span class="snow-icon">{{ lightIcons[l] }}</span>
-                  <span>{{ i18n.dict.lightSkins[l] }}</span>
-                  @if (!ownsLights(l)) {
-                    <small>🔒 {{ lightsPrice(l) }}</small>
-                  }
-                </button>
-              }
-            </div>
-            @if (lockedLights(); as locked) {
-              <div class="buy-row">
-                <span class="small muted">{{
-                  i18n.t('lightsLocked').replace('%s', '' + locked.price)
-                }}</span>
-                <button
-                  class="btn btn-primary"
-                  [disabled]="shop.busy() || locked.lack > 0"
-                  (click)="buyLights(locked.key)"
-                >
-                  {{
-                    locked.lack > 0
-                      ? i18n.t('notEnough').replace('%s', '' + locked.lack)
-                      : i18n.t('buyBtnFull').replace('%s', '' + locked.price)
-                  }}
-                </button>
-              </div>
-            }
-          }
-          @case ('wallet') {
-            <div class="sheet-emoji">🍊</div>
-            <h2>{{ i18n.t('mandarins') }}: {{ tree()?.mandarins }}</h2>
-            <button class="btn btn-primary wide" (click)="openShop()">
-              {{ i18n.t('shopOpen') }}
-            </button>
-            <h3>{{ i18n.t('howToEarn') }}</h3>
-            <ul class="earn">
-              @for (r of rewards(); track r.reason) {
-                <li>
-                  <span>{{ reasonText(r.reason) }}</span
-                  ><b>+{{ r.amount }} 🍊</b>
-                </li>
-              }
-            </ul>
-            @if (s.kind === 'wallet' && s.history?.length) {
-              <h3>{{ i18n.t('history') }}</h3>
-              <ul class="earn">
-                @for (tx of s.history; track $index) {
-                  <li>
-                    <span>{{ reasonText(tx.reason) }}</span
-                    ><b [class.neg]="tx.amount < 0">{{ signed(tx.amount) }}</b>
-                  </li>
-                }
-              </ul>
-            }
-          }
-        }
-      </div>
-      @if (tall) {
-        <button
-          class="theme-toggle icon-btn pin-tag sheet-close-pin"
-          [class.closing]="sheetClosing()"
-          (click)="closeSheet()"
-          [attr.aria-label]="i18n.t('close')"
-          [title]="i18n.t('close')"
-        >
-          ✕
-        </button>
-      }
       }
     }
 

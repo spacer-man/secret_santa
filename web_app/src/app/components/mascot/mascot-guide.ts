@@ -219,11 +219,7 @@ export class MascotGuide {
   private readonly rulesDismissed = signal(rulesSeen());
 
   protected readonly showRulesModal = computed(
-    () =>
-      this.active() &&
-      this.route() === '/' &&
-      !this.rulesDismissed() &&
-      this.mascot.ready(),
+    () => this.active() && this.route() === '/' && !this.rulesDismissed() && this.mascot.ready(),
   );
 
   protected readonly showInstallToast = computed(

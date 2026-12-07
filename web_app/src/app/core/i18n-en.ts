@@ -538,7 +538,8 @@ export const en: Dict = {
     },
     register: {
       title: 'Time zone — Secret Santa',
-      description: 'Pick your time zone to receive your anonymous New Year greeting right at 00:00.',
+      description:
+        'Pick your time zone to receive your anonymous New Year greeting right at 00:00.',
     },
     rules: {
       title: 'How to play — Secret Santa',

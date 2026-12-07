@@ -3,7 +3,8 @@ import { Meta, Title } from '@angular/platform-browser';
 import { I18n } from './i18n';
 import type { SheetPageKind } from './sheet-pages';
 
-type SeoKey = 'home' | 'new' | 'wishes' | 'inbox' | 'login' | 'register' | 'rules' | 'settings' | 'deleted';
+type SeoKey =
+  'home' | 'new' | 'wishes' | 'inbox' | 'login' | 'register' | 'rules' | 'settings' | 'deleted';
 
 const ROUTE_TO_KEY: Record<string, SeoKey> = {
   '/': 'home',
@@ -34,9 +35,7 @@ export class Seo {
     effect(() => {
       const overlay = sheet();
       const path = route();
-      const entry = overlay
-        ? SHEET_TO_KEY[overlay]
-        : { key: ROUTE_TO_KEY[path] ?? 'home', path };
+      const entry = overlay ? SHEET_TO_KEY[overlay] : { key: ROUTE_TO_KEY[path] ?? 'home', path };
       this.apply(entry.key, entry.path);
     });
   }

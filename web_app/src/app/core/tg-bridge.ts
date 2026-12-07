@@ -24,10 +24,10 @@ function inTelegramHost(): boolean {
   };
   return Boolean(
     w.TelegramWebviewProxy ||
-      w.external?.notify ||
-      w.webkit?.messageHandlers?.performAction ||
-      window.self !== window.top ||
-      /Telegram/i.test(navigator.userAgent),
+    w.external?.notify ||
+    w.webkit?.messageHandlers?.performAction ||
+    window.self !== window.top ||
+    /Telegram/i.test(navigator.userAgent),
   );
 }
 

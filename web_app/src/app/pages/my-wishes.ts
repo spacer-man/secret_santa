@@ -69,7 +69,10 @@ export class MyWishesPage {
         takeUntilDestroyed(),
       )
       .subscribe((e) => {
-        if (e.urlAfterRedirects.split(/[?#]/)[0] === '/wishes' && Date.now() - this.lastLoad > 400) {
+        if (
+          e.urlAfterRedirects.split(/[?#]/)[0] === '/wishes' &&
+          Date.now() - this.lastLoad > 400
+        ) {
           void this.load();
         }
       });

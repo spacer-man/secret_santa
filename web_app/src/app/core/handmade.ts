@@ -1716,7 +1716,8 @@ export class Handmade {
           if (!d.boils && HOVER) this.scribble(target, d, w, h, d.nonce + 1);
         }
       }
-      if (this.pending.size && Array.from(this.pending).some((t) => !this.isFrozen(t))) whenIdle(work);
+      if (this.pending.size && Array.from(this.pending).some((t) => !this.isFrozen(t)))
+        whenIdle(work);
       else this.idleQueued = false;
     };
     whenIdle(work);

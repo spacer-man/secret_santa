@@ -170,6 +170,8 @@ interface Pen {
   jit?: number;
   /** How much the ends thin out: 0 (a marker) .. 1 (a brush) */
   taper?: number;
+  /** Radial wobble share of radius for rings (default 0.03) */
+  wobble?: number;
 }
 
 /**
@@ -334,13 +336,13 @@ function inkRect(w: number, h: number, amp: number, seed: number, grow = 0): str
   return blob(pts);
 }
 
-/** A watercolour blot: an ellipse with an uneven radius */
-function blot(cx: number, cy: number, rx: number, ry: number, seed: number): string {
-  const n = 14;
+/** Nearly true circle with faint hand-drawn organic contour so rings hug its edge cleanly */
+function tightCircle(cx: number, cy: number, rx: number, ry: number, seed: number): string {
+  const n = 22;
   const pts: Pt[] = [];
   for (let i = 0; i < n; i++) {
-    const a = (i / n) * Math.PI * 2 + seed;
-    const k = 1 + 0.17 * noise1(i * 0.8 + seed * 5.3);
+    const a = (i / n) * Math.PI * 2;
+    const k = 1 + 0.012 * Math.sin(3 * a + seed);
     pts.push([cx + Math.cos(a) * rx * k, cy + Math.sin(a) * ry * k]);
   }
   return blob(pts);
@@ -350,14 +352,15 @@ function blot(cx: number, cy: number, rx: number, ry: number, seed: number): str
 function ring(cx: number, cy: number, r: number, pen: Pen): string {
   const start = -2.3 + hash(pen.seed * 2.9) * 0.8;
   const turns = Math.PI * 2 * 1.07;
+  const wobble = pen.wobble ?? 0.03;
   const n = Math.max(12, Math.round(r / 1.4));
   const pts: Pt[] = [];
   for (let i = 0; i <= n; i++) {
     const a = start + (i / n) * turns;
-    const k = 1 + 0.03 * Math.sin(3 * a + pen.seed);
+    const k = 1 + wobble * Math.sin(3 * a + pen.seed);
     pts.push([cx + Math.cos(a) * r * k, cy + Math.sin(a) * r * k]);
   }
-  return ribbon(pts, { ...pen, jit: 0.5 });
+  return ribbon(pts, { ...pen, jit: pen.jit ?? 0.5 });
 }
 
 const path = (d: string, cls: string, extra = ''): string =>
@@ -748,9 +751,16 @@ function draw(
     case 'tag-round': {
       const c = w / 2;
       const grow = press ? 2 : 0;
+      const ringSeed = seed + 3;
       return (
-        path(blot(c, h / 2, c + grow, h / 2 + grow, seed), 'hm-paper') +
-        ring(c, h / 2, c - 1.5 + grow, { w: 1.5 * bold, seed: seed + 3, taper: 0.5 })
+        path(tightCircle(c, h / 2, c - 1.2 + grow, h / 2 - 1.2 + grow, ringSeed), 'hm-paper') +
+        ring(c, h / 2, c - 1.5 + grow, {
+          w: 1.5 * bold,
+          seed: ringSeed,
+          taper: 0.5,
+          jit: 0.25,
+          wobble: 0.012,
+        })
       );
     }
   }

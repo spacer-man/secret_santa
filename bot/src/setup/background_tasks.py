@@ -6,6 +6,7 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.schedulers.base import BaseScheduler
 from apscheduler.triggers.interval import IntervalTrigger
 
+from configs import rehearsal
 from handlers.depends import delivery_service
 from services import accounts
 from services.mailer.service import MailerService
@@ -24,7 +25,7 @@ def setup_background_tasks() -> BaseScheduler:
     sheduler.add_job(
         func=mailer.check_ny_and_send_wishes,
         # Cheap when it's not 1 January anywhere
-        trigger=IntervalTrigger(minutes=1, timezone=UTC),
+        trigger=IntervalTrigger(seconds=5 if rehearsal.NAME else 60, timezone=UTC),
         name="new_year_mailing",
         executor="asyncio",
         max_instances=1,

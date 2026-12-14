@@ -15,7 +15,7 @@ export interface Me {
   registered: boolean;
   first_name?: string;
   timezone?: string;
-  new_year_at?: string;
+  new_year_at?: string | null;
   invite_link?: string;
   invited?: number;
   /** The debug panel on the tree: DEBUG_TOOLS=1 on the server and an admin */
@@ -116,6 +116,7 @@ export type LinkResult =
     };
 
 export interface Config {
+  rehearsal?: boolean;
   bot_username: string;
   reactions: string[];
   timezones: string[];
@@ -236,7 +237,8 @@ export interface Delivery {
 }
 
 export type Gift =
-  | { status: 'waiting'; new_year_at: string }
+  | { status: 'waiting'; new_year_at: string | null }
+  | { status: 'closed' }
   | { status: 'ready' }
   | { status: 'opened'; delivery: Delivery };
 

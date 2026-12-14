@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, async_sessionmaker, create_a
 from sqlalchemy.pool import NullPool
 from sqlmodel import SQLModel
 
+from configs import rehearsal
 from configs.db import DBConfig
 
 from .models import *  # noqa: F403 (registers all tables in SQLModel.metadata)
@@ -116,7 +117,7 @@ async def _sqlite_add_columns(conn: AsyncConnection, table: str, wanted: tuple[s
             await conn.execute(text(f'ALTER TABLE "{table}" ADD COLUMN {column}'))
 
 
-_db_url = DBConfig().url.get_secret_value()
+_db_url = rehearsal.database_url(DBConfig().url.get_secret_value(), rehearsal.NAME)
 engine = create_async_engine(
     url=_db_url,
     future=True,

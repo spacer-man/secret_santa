@@ -321,6 +321,11 @@ export const en: Dict = {
   inviteText:
     '🎅 Let’s play Secret Santa! On New Year everyone gets an anonymous greeting from a random person around the world 🌍🎁',
   copied: 'Link copied',
+  rehearsal: 'New Year rehearsal',
+  rehearsalIdle: 'Waiting for the host to set a start time',
+  rehearsalReady: 'Everyone gets their gift at the same time',
+  rehearsalSending: 'Santa is delivering gifts…',
+  rehearsalClosed: 'Gift delivery for this rehearsal has ended',
   giftReady: 'You’ve got a gift!',
   giftTap: 'Tap to open',
   giftOpened: 'Gift opened',

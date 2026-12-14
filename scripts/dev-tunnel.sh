@@ -28,6 +28,12 @@ set +a
 [ -n "${BOT_TOKEN:-}" ] || die "В $ENV_FILE не задан BOT_TOKEN"
 [ -n "${WISH_VALIDATE_TG_IDS:-}" ] || die "В $ENV_FILE не задан WISH_VALIDATE_TG_IDS (ваш Telegram ID)"
 
+if [ -n "${REHEARSAL:-}" ]; then
+  [[ "$REHEARSAL" =~ ^[a-z0-9_]{1,24}$ ]] || die "REHEARSAL — от 1 до 24 символов a–z, 0–9 или _"
+  [ -n "${ADMIN_TG_IDS:-}" ] || die "Для репетиции укажите ADMIN_TG_IDS в $ENV_FILE"
+  say "Репетиция $REHEARSAL · отдельная база · в личном чате бота отправьте /rehearse"
+fi
+
 export WEB_PORT="${WEB_PORT:-4200}" API_PORT="${API_PORT:-8000}" WEBHOOK_PORT="${WEBHOOK_PORT:-8080}"
 # Порт занят (например, бот от прошлого запуска) — сразу говорим, а не падаем после туннеля
 for port in "$WEB_PORT" "$API_PORT" "$WEBHOOK_PORT"; do

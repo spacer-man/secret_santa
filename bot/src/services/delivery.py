@@ -11,9 +11,11 @@ from uuid import UUID
 
 from pydantic import BaseModel
 from sqlalchemy import func, update
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import col, select
 
 import timezones
+from configs import rehearsal
 from db import new_db_session
 from db.models import Delivery, Letter, User, ValidStatus, Wish
 from repos.wish.abc import WishRepository
@@ -101,11 +103,17 @@ class DeliveryService:
         self.wish_repo_type = wish_repo_type
 
     # ====== Mailing ====== #
-    async def pending_recipients(self, tz: str, year: int) -> list[Recipient]:
-        """Users from the timezone who haven't got a gift for the ``year`` yet"""
+    async def pending_recipients(self, tz: str | None, year: int) -> list[Recipient]:
+        """All timezones at once are reserved for a named rehearsal."""
+        if tz is None and not rehearsal.NAME:
+            raise ValueError("A timezone is required outside rehearsals")
         async with new_db_session() as session:
             delivered = select(Delivery.recipient_id).where(Delivery.year == year)
-            stmt = select(User).where(User.timezone == tz).where(col(User.id).not_in(delivered))
+            stmt = select(User).where(
+                col(User.deleted_at).is_(None), col(User.id).not_in(delivered)
+            )
+            if tz is not None:
+                stmt = stmt.where(User.timezone == tz)
             users = (await session.scalars(stmt)).all()
         return [
             Recipient(
@@ -118,17 +126,22 @@ class DeliveryService:
             for u in users
         ]
 
-    async def mark_notified(self, user_id: UUID, year: int) -> None:
+    async def mark_notified(self, user_id: UUID, year: int) -> bool:
+        """The unique recipient/year constraint decides which worker sends the gift."""
         async with new_db_session() as session:
-            exists = await session.scalar(
-                select(Delivery.id)
-                .where(Delivery.recipient_id == user_id)
-                .where(Delivery.year == year)
-            )
-            if exists:
-                return None
             session.add(Delivery(recipient_id=user_id, year=year, notified_at=utc_now()))
-            await session.commit()
+            try:
+                await session.commit()
+            except IntegrityError:
+                await session.rollback()
+                if await session.scalar(
+                    select(Delivery.id).where(
+                        Delivery.recipient_id == user_id, Delivery.year == year
+                    )
+                ):
+                    return False
+                raise
+            return True
 
     # ====== Recipient side ====== #
     async def _user(self, session, who: int | UUID) -> User | None:
@@ -153,6 +166,11 @@ class DeliveryService:
             return await self._to_dto(session, delivery, user.language)
 
     async def _current_delivery(self, session, user: User) -> Delivery | None:
+        if user.deleted_at:
+            return None
+        if rehearsal.NAME:
+            # One run in this database. Only the mailer creates boxes, even on January 1.
+            return await session.scalar(select(Delivery).where(Delivery.recipient_id == user.id))
         now = utc_now()
         local = (
             timezones.local_now(user.timezone, now) if timezones.is_valid(user.timezone) else now

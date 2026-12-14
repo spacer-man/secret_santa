@@ -22,6 +22,7 @@ os.environ.update(
         "AUTHOR_SUPPORT_LINK": "https://example.com",
         "STATE_STORAGE_REDIS_URL": "",
         "DB_NULL_POOL": "1",
+        "REHEARSAL": "",
     }
 )
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))

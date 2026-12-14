@@ -245,3 +245,12 @@ class Session(SQLModel, table=True):
     last_seen_at: datetime = Field(
         default_factory=utc_now, sa_column=Column(TIMESTAMP(timezone=True))
     )
+
+
+class Rehearsal(SQLModel, table=True):
+    """One start per isolated test database. Store UTC seconds for SQLite/Postgres parity."""
+
+    id: int = Field(default=1, primary_key=True)
+    starts_at: int = Field(sa_type=BigInteger)
+    timezone: str = Field(max_length=16)
+    year: int

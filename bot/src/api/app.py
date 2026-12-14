@@ -19,6 +19,7 @@ from sqlmodel import col, select
 
 import db
 import timezones
+from configs import rehearsal
 from configs.notify import NotifyConfig
 from configs.webapp import WebAppConfig
 from db import new_db_session
@@ -28,6 +29,7 @@ from repos.media.sqlmodel import SQLModelMediaRepository
 from repos.user.sqlmodel import SQLModelUserRepository
 from repos.wish.sqlmodel import SQLModelWishRepository
 from services import accounts, creators, debug, email, google, mandarins, push, shop
+from services import rehearsal as runs
 from services.delivery import (
     REACTIONS,
     DeliveryDTO,
@@ -75,7 +77,8 @@ state: dict = {}
 async def lifespan(_: FastAPI):
     await db.setup_relations()
     await shop.seed_catalog()
-    await creators.seed(current_season_year())
+    if not rehearsal.NAME:
+        await creators.seed(current_season_year())
     bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.MARKDOWN))
     state["bot"] = bot
     state["bot_username"] = (await bot.me()).username
@@ -130,6 +133,7 @@ async def csp_report(request: Request) -> None:
 async def config() -> dict:
     return {
         "bot_username": state.get("bot_username"),
+        "rehearsal": bool(rehearsal.NAME),
         "reactions": REACTIONS,
         "timezones": timezones.ALL_TIMEZONES,
         "ball_colors": BALL_COLORS,
@@ -154,6 +158,13 @@ def new_year_moment(tz: str, now: datetime | None = None) -> datetime:
     year = local.year if (local.month == 1 and local.day == 1) else local.year + 1
     offset = timedelta(minutes=timezones.offset_minutes(tz))
     return datetime(year, 1, 1, tzinfo=UTC) - offset
+
+
+async def gift_time(tz: str) -> datetime | None:
+    if rehearsal.NAME:
+        plan = await runs.scheduled()
+        return runs.start_time(plan) if plan else None
+    return new_year_moment(tz)
 
 
 def invite_link(user_id: UUID) -> str | None:
@@ -184,7 +195,7 @@ async def me_payload(principal: auth.Principal, user: User | None) -> dict:
         "registered": True,
         "first_name": principal.first_name or user.name,
         "timezone": user.timezone,
-        "new_year_at": new_year_moment(user.timezone)
+        "new_year_at": await gift_time(user.timezone)
         if timezones.is_valid(user.timezone)
         else None,
         "invite_link": invite_link(user.id),
@@ -461,7 +472,7 @@ async def delivery_out(delivery: DeliveryDTO) -> dict:
     return {
         "id": delivery.id,
         "year": delivery.year,
-        "opened_at": delivery.opened_at,
+        "opened_at": accounts.aware(delivery.opened_at) if delivery.opened_at else None,
         "letters": letters,
     }
 
@@ -471,7 +482,10 @@ async def gift(user: RegisteredUser) -> dict:
     """Current gift: ``waiting`` (New Year hasn't come), ``ready`` or ``opened``"""
     delivery = await delivery_service.current(user.id)
     if not delivery:
-        return {"status": "waiting", "new_year_at": new_year_moment(user.timezone)}
+        target = await gift_time(user.timezone)
+        if rehearsal.NAME and target and datetime.now(UTC) >= target + runs.WINDOW:
+            return {"status": "closed"}
+        return {"status": "waiting", "new_year_at": target}
     if not delivery.opened_at:
         return {"status": "ready"}
     return {"status": "opened", "delivery": await delivery_out(delivery)}

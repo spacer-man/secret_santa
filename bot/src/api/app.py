@@ -160,11 +160,15 @@ def new_year_moment(tz: str, now: datetime | None = None) -> datetime:
     return datetime(year, 1, 1, tzinfo=UTC) - offset
 
 
-async def gift_time(tz: str) -> datetime | None:
-    if rehearsal.NAME:
-        plan = await runs.scheduled()
-        return runs.start_time(plan) if plan else None
-    return new_year_moment(tz)
+async def gift_schedule(tz: str) -> dict:
+    if not timezones.is_valid(tz):
+        return {"new_year_at": None}
+    if not rehearsal.NAME:
+        return {"new_year_at": new_year_moment(tz)}
+    plan = await runs.scheduled()
+    if not plan:
+        return {"new_year_at": None}
+    return {"new_year_at": runs.start_time(plan, tz), "local_start": plan.timezone == runs.LOCAL}
 
 
 def invite_link(user_id: UUID) -> str | None:
@@ -195,9 +199,7 @@ async def me_payload(principal: auth.Principal, user: User | None) -> dict:
         "registered": True,
         "first_name": principal.first_name or user.name,
         "timezone": user.timezone,
-        "new_year_at": await gift_time(user.timezone)
-        if timezones.is_valid(user.timezone)
-        else None,
+        **await gift_schedule(user.timezone),
         "invite_link": invite_link(user.id),
         # Friends who count (wrote an approved wish) and those who came but haven't yet
         "invited": friends,
@@ -482,10 +484,11 @@ async def gift(user: RegisteredUser) -> dict:
     """Current gift: ``waiting`` (New Year hasn't come), ``ready`` or ``opened``"""
     delivery = await delivery_service.current(user.id)
     if not delivery:
-        target = await gift_time(user.timezone)
+        schedule = await gift_schedule(user.timezone)
+        target = schedule["new_year_at"]
         if rehearsal.NAME and target and datetime.now(UTC) >= target + runs.WINDOW:
             return {"status": "closed"}
-        return {"status": "waiting", "new_year_at": target}
+        return {"status": "waiting", **schedule}
     if not delivery.opened_at:
         return {"status": "ready"}
     return {"status": "opened", "delivery": await delivery_out(delivery)}

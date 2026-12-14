@@ -237,7 +237,7 @@ export interface Delivery {
 }
 
 export type Gift =
-  | { status: 'waiting'; new_year_at: string | null }
+  | { status: 'waiting'; new_year_at: string | null; local_start?: boolean }
   | { status: 'closed' }
   | { status: 'ready' }
   | { status: 'opened'; delivery: Delivery };

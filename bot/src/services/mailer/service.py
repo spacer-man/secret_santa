@@ -93,7 +93,14 @@ class MailerService:
             now = now or datetime.now(UTC)
             if rehearsal.NAME:
                 plan = await runs.scheduled()
-                if plan and runs.start_time(plan) <= now < runs.start_time(plan) + runs.WINDOW:
+                if not plan:
+                    return
+                if plan.timezone == runs.LOCAL:
+                    for tz in await runs.participant_zones(pending_only=True):
+                        start = runs.start_time(plan, tz)
+                        if start <= now < start + runs.WINDOW:
+                            await self.send_gifts(tz=tz, year=plan.year)
+                elif runs.start_time(plan) <= now < runs.start_time(plan) + runs.WINDOW:
                     await self.send_gifts(tz=None, year=plan.year)
                 return
             for tz in timezones.ALL_TIMEZONES:

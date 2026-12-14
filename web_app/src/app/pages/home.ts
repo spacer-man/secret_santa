@@ -5,7 +5,7 @@ import { I18n } from '../core/i18n';
 import { SheetPages } from '../core/sheet-pages';
 import { Store } from '../core/store';
 import { Telegram } from '../core/telegram';
-import { newYearMoment } from '../core/time';
+import { localTime, newYearMoment } from '../core/time';
 import { Countdown } from '../components/countdown';
 import { GiftBox } from '../components/gift-box';
 import { Wave } from '../components/wave';
@@ -40,7 +40,7 @@ import { confetti } from '../components/fx/confetti';
         @if (gift?.status === 'closed') {
           <p class="muted small">{{ i18n.t('rehearsalClosed') }}</p>
         } @else if (gift?.status === 'waiting') {
-          <p class="muted small">{{ i18n.t(rehearsalHint()) }}</p>
+          <p class="muted small">{{ rehearsalHint() }}</p>
         }
       } @else {
         <p class="muted small">{{ i18n.t('giftWaiting') }}</p>
@@ -119,8 +119,14 @@ export class HomePage {
   });
   protected readonly rehearsalHint = computed(() => {
     const target = this.target();
-    if (!target) return 'rehearsalIdle';
-    return target > this.store.now() ? 'rehearsalReady' : 'rehearsalSending';
+    if (!target) return this.i18n.t('rehearsalIdle');
+    if (target <= this.store.now()) return this.i18n.t('rehearsalSending');
+    const gift = this.store.gift();
+    const tz = this.store.me()?.timezone;
+    if (gift?.status === 'waiting' && gift.local_start && tz) {
+      return this.i18n.t('rehearsalLocal').replace('%s', localTime(tz, target)) + ' · ' + tz;
+    }
+    return this.i18n.t('rehearsalReady');
   });
   protected readonly zones = computed(
     () => Object.keys(this.store.stats()?.timezones ?? {}).length,

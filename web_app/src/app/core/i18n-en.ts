@@ -323,6 +323,7 @@ export const en: Dict = {
   copied: 'Link copied',
   rehearsal: 'New Year rehearsal',
   rehearsalIdle: 'Waiting for the host to set a start time',
+  rehearsalLocal: 'Your gift will arrive at %s your time',
   rehearsalReady: 'Everyone gets their gift at the same time',
   rehearsalSending: 'Santa is delivering gifts…',
   rehearsalClosed: 'Gift delivery for this rehearsal has ended',

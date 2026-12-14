@@ -47,7 +47,7 @@ def test_parse_start():
         "12.12.2026 21:00 UTC+5",
         "31.11.2026 11:00 UTC+3",
         "12.12.2026 22:00 UTC+27",
-        "01.01.2027 23:00",
+        "01.01.2027",
     ):
         with pytest.raises(ValueError):
             runs.parse_start(invalid, NOW)
@@ -199,3 +199,92 @@ def test_rehearsal_flow(isolated, monkeypatch):
             late_headers = {"Authorization": "tma " + init_data(104)}
             assert client.get("/api/gift", headers=late_headers).json() == {"status": "closed"}
             assert client.get("/api/gift", headers=headers).json()["status"] == "opened"
+
+
+def test_local_start_for_each_timezone(isolated):
+    # The same calendar date crosses two UTC dates, including fractional offsets.
+    zones = {
+        201: "UTC+14",
+        202: "UTC+5:45",
+        203: "UTC+5",
+        204: "UTC+3",
+        205: "UTC-3:30",
+        206: "UTC-12",
+    }
+    starts = {
+        201: datetime(2026, 12, 13, 5, 30, tzinfo=UTC),
+        202: datetime(2026, 12, 13, 13, 45, tzinfo=UTC),
+        203: datetime(2026, 12, 13, 14, 30, tzinfo=UTC),
+        204: datetime(2026, 12, 13, 16, 30, tzinfo=UTC),
+        205: datetime(2026, 12, 13, 23, tzinfo=UTC),
+        206: datetime(2026, 12, 14, 7, 30, tzinfo=UTC),
+    }
+
+    async def seed():
+        async with db.new_db_session() as session:
+            session.add_all(
+                [User(telegram_id=uid, timezone=tz, notify="telegram") for uid, tz in zones.items()]
+            )
+            await session.commit()
+
+    run(seed())
+    command = "13.12.2026 19:30"
+    assert "UTC+14" in run(report("13.12.2026 05:30", NOW))
+    assert run(runs.scheduled()) is None
+    status = run(report(command, NOW))
+    assert "по времени каждого" in status and "UTC+14" in status
+    assert run(runs.cancel(starts[201] - timedelta(seconds=1)))
+    run(report(command, NOW))
+    assert not run(runs.cancel(starts[201]))
+
+    bot = AsyncMock()
+    client = TestClient(api.app)
+    sent = []
+    with patch("api.app.datetime") as clock:
+        for uid, start in starts.items():
+            headers = {"Authorization": "tma " + init_data(uid)}
+            # Each worker reads the persisted plan, even after the first zone's window ends.
+            mailer = MailerService(bot, delivery_service)
+            clock.now.return_value = start - timedelta(seconds=1)
+            run(mailer.check_ny_and_send_wishes(clock.now.return_value))
+            assert bot.send_photo.await_count == len(sent)
+            for path in ("/api/me", "/api/gift"):
+                payload = client.get(path, headers=headers).json()
+                assert payload["local_start"]
+                assert datetime.fromisoformat(payload["new_year_at"]) == start
+            assert client.post("/api/gift/open", headers=headers).status_code == 409
+            clock.now.return_value = start
+            run(mailer.check_ny_and_send_wishes(start))
+            run(mailer.check_ny_and_send_wishes(start + timedelta(seconds=5)))
+            sent.append(uid)
+            assert [call.kwargs["chat_id"] for call in bot.send_photo.await_args_list] == sent
+            assert client.get("/api/gift", headers=headers).json()["status"] == "ready"
+            if uid == 201:
+                assert "Ближайший старт · UTC+5:45" in run(report("", start))
+    assert run(runs.progress()) == (6, 6, 0)
+
+
+def test_local_rehearsal_follows_profile_until_delivery(isolated):
+    client = TestClient(api.app)
+    headers = {"Authorization": "tma " + init_data(301)}
+
+    def move(zone):
+        return client.put("/api/me", headers=headers, json={"timezone": zone}).json()
+
+    move("UTC-3:30")
+    # UTC has passed the requested clock time, but the participant has not.
+    assert "по времени каждого" in run(report("12.12.2026 15:00", NOW))
+    assert run(runs.cancel(NOW))
+    run(report("12.12.2026 15:00", NOW))
+    bot = AsyncMock()
+    mailer = MailerService(bot, delivery_service)
+    start = NOW + timedelta(hours=2, minutes=30)
+    assert datetime.fromisoformat(move("UTC-5")["new_year_at"]) == start + timedelta(minutes=90)
+    run(mailer.check_ny_and_send_wishes(start))
+    bot.send_photo.assert_not_called()
+    move("UTC-3:30")
+    with patch("services.push.send", new_callable=AsyncMock):
+        run(mailer.check_ny_and_send_wishes(start + timedelta(minutes=1)))
+        move("UTC-5")
+        run(mailer.check_ny_and_send_wishes(start + timedelta(minutes=90)))
+    bot.send_photo.assert_awaited_once()

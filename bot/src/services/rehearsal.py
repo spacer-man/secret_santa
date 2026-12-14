@@ -1,7 +1,9 @@
 """The test midnight survives restarts. A new named database starts a clean run."""
 
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 
+from pydantic import BaseModel
 from sqlalchemy import delete, func
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import col, select
@@ -10,7 +12,7 @@ import timezones
 from configs import rehearsal
 from db import new_db_session
 from db.models import Delivery, Rehearsal, User
-from services.delivery import current_season_year
+from services.delivery import current_season_year, participant_filter
 
 WINDOW = timedelta(days=1)
 
@@ -30,7 +32,7 @@ def start_time(plan: Rehearsal, tz: str = "UTC+0") -> datetime:
 async def participant_zones(*, pending_only: bool = False) -> list[str]:
     """East to west. Only query zones with participants, including late arrivals."""
     async with new_db_session() as session:
-        stmt = select(User.timezone).distinct().where(col(User.deleted_at).is_(None))
+        stmt = select(User.timezone).distinct().where(participant_filter())
         if pending_only:
             stmt = stmt.where(col(User.id).not_in(select(Delivery.recipient_id)))
         zones = (await session.scalars(stmt)).all()
@@ -55,17 +57,37 @@ def parse_start(args: str, now: datetime, *, first_zone: str = "UTC+0") -> Rehea
             raise ValueError("Формат — /rehearse ДД.ММ.ГГГГ ЧЧ:ММ или добавь пояс, например UTC+5.")
         try:
             local = datetime.strptime(" ".join(parts[:2]), "%d.%m.%Y %H:%M")
-            zone = UTC if tz == LOCAL else timezones.tz_from_timeshift(tz)
-            start = local.replace(tzinfo=zone).astimezone(UTC)
-        except (ValueError, OverflowError) as err:
+        except ValueError as err:
             raise ValueError("Проверь дату и время.") from err
-    plan = Rehearsal(starts_at=int(start.timestamp()), timezone=tz, year=current_season_year(start))
-    if len(parts) >= 2 and start_time(plan, first_zone) <= now:
-        if tz == LOCAL:
-            raise ValueError(
-                f"В поясе {first_zone} это время уже прошло. Выбери более позднее время."
-            )
-        raise ValueError("Это время уже прошло. Для старта сейчас напиши /rehearse now.")
+        return plan_for(local, tz, now, first_zone)
+    return Rehearsal(starts_at=int(start.timestamp()), timezone=tz, year=current_season_year(start))
+
+
+class StartInPast(ValueError):
+    def __init__(self, timezone: str):
+        self.timezone = timezone
+        super().__init__(f"В поясе {timezone} это время уже прошло. Выбери более позднее время.")
+
+
+def plan_for(local: datetime, tz: str, now: datetime, first_zone: str) -> Rehearsal:
+    if (
+        local.tzinfo
+        or local.second
+        or local.microsecond
+        or (tz != LOCAL and not timezones.is_valid(tz))
+    ):
+        raise ValueError("Проверь время и часовой пояс.")
+    zone = UTC if tz == LOCAL else timezones.tz_from_timeshift(tz)
+    try:
+        start = local.replace(tzinfo=zone).astimezone(UTC)
+        plan = Rehearsal(
+            starts_at=int(start.timestamp()), timezone=tz, year=current_season_year(start)
+        )
+        first = start_time(plan, first_zone)
+    except (ValueError, OverflowError, OSError) as err:
+        raise ValueError("Проверь дату и время.") from err
+    if first <= now:
+        raise StartInPast(first_zone if tz == LOCAL else tz)
     return plan
 
 
@@ -121,7 +143,47 @@ async def progress() -> tuple[int, int, int]:
             )
             .select_from(User)
             .outerjoin(Delivery, col(Delivery.recipient_id) == User.id)
-            .where(col(User.deleted_at).is_(None))
+            .where(participant_filter())
         )
         users, boxes, opened = counts.one()
         return users, boxes, opened
+
+
+class Status(BaseModel):
+    state: Literal["idle", "scheduled", "running", "finished"]
+    participants: int
+    boxes: int
+    opened: int
+    timezone: str | None = None
+    local_time: datetime | None = None
+    next_zone: str | None = None
+    next_at: datetime | None = None
+
+
+async def status(now: datetime) -> Status:
+    """Shared by the bot and Mini App. Counts are boxes, not transport receipts."""
+    plan = await scheduled()
+    users, boxes, opened = await progress()
+    info = Status(state="idle", participants=users, boxes=boxes, opened=opened)
+    if not plan:
+        return info
+    zones = await participant_zones() or ["UTC+0"]
+    info.timezone = plan.timezone
+    if plan.timezone == LOCAL:
+        info.local_time = start_time(plan).replace(tzinfo=None)
+        if users:
+            for tz in zones:
+                start = start_time(plan, tz)
+                if start > now:
+                    info.next_zone, info.next_at = tz, start
+                    break
+    else:
+        info.local_time = timezones.local_now(plan.timezone, start_time(plan)).replace(tzinfo=None)
+
+    if now >= start_time(plan, zones[-1]) + WINDOW:
+        info.state = "finished"
+    elif boxes or now >= start_time(plan, zones[0]):
+        info.state = "running"
+    else:
+        info.state = "scheduled"
+    return info

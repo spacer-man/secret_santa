@@ -77,7 +77,7 @@ function readSeen(): Record<string, string> | null {
   template: `
     @if (tree(); as t) {
       <section class="tree-card">
-        @if (debugTools()) {
+        @if (debugTools() || store.me()?.manage_rehearsal) {
           @defer (on immediate) {
             <debug-panel [tree]="t" (changed)="debugChanged($event)" />
           }

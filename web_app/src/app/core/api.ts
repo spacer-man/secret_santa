@@ -20,6 +20,8 @@ export interface Me {
   invited?: number;
   /** The debug panel on the tree: DEBUG_TOOLS=1 on the server and an admin */
   debug?: boolean;
+  rehearsal?: boolean;
+  manage_rehearsal?: boolean;
   /** How this session signed in */
   signed_in_with?: IdentityKind;
   /** Ways to sign in linked to the account (email: the address) */
@@ -116,7 +118,6 @@ export type LinkResult =
     };
 
 export interface Config {
-  rehearsal?: boolean;
   bot_username: string;
   reactions: string[];
   timezones: string[];
@@ -235,6 +236,20 @@ export interface Delivery {
   opened_at: string | null;
   letters: Letter[];
 }
+
+export interface RehearsalStatus {
+  state: 'idle' | 'scheduled' | 'running' | 'finished';
+  participants: number;
+  boxes: number;
+  opened: number;
+  timezone: string | null;
+  local_time: string | null;
+  next_zone: string | null;
+  next_at: string | null;
+}
+
+export type RehearsalStart =
+  { mode: 'now' } | { mode: 'scheduled'; local_time: string; timezone: string };
 
 export type Gift =
   | { status: 'waiting'; new_year_at: string | null; local_start?: boolean }
@@ -402,6 +417,11 @@ export class Api {
   /** Development only: force the festive level (null = real) and set the balance */
   debug = (body: { level?: number | null; mandarins?: number }) =>
     this.request<TreeData>('PUT', '/debug', body);
+
+  rehearsalStatus = () => this.request<RehearsalStatus>('GET', '/rehearsal');
+  startRehearsal = (body: RehearsalStart) =>
+    this.request<RehearsalStatus>('POST', '/rehearsal', body);
+  cancelRehearsal = () => this.request<RehearsalStatus>('DELETE', '/rehearsal');
 
   gift = () => this.request<Gift>('GET', '/gift');
   openGift = () => this.request<Gift>('POST', '/gift/open');

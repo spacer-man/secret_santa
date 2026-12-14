@@ -57,7 +57,7 @@ def test_parse_start():
 def isolated(monkeypatch):
     asyncio.set_event_loop(asyncio.new_event_loop())
     monkeypatch.setattr(rehearsal, "NAME", "test")
-    monkeypatch.setattr(rehearsal, "ADMINS", {11})
+    monkeypatch.setattr(rehearsal, "ADMINS", {11, 101, 102, 103, 104, *range(201, 207), 301})
     run(db.setup_relations(drop_if_exist=True))
 
 
@@ -146,7 +146,7 @@ def test_rehearsal_flow(isolated, monkeypatch):
     mailer = MailerService(bot, delivery_service)
     client = TestClient(api.app)
     headers = {"Authorization": "tma " + init_data(101)}
-    assert client.get("/api/config").json()["rehearsal"]
+    assert client.get("/api/me", headers=headers).json()["rehearsal"]
     assert client.get("/api/gift", headers=headers).json()["new_year_at"] is None
     run(mailer.check_ny_and_send_wishes(datetime(2027, 1, 1, tzinfo=UTC)))
     assert run(runs.progress()) == (2, 0, 0)
@@ -191,6 +191,10 @@ def test_rehearsal_flow(isolated, monkeypatch):
             )
         assert run(balances()) == (50, 35)
         assert run(runs.progress()) == (2, 2, 1)
+        with monkeypatch.context() as revoked:
+            revoked.setattr(rehearsal, "ADMINS", {102})
+            assert client.get("/api/inbox", headers=headers).json() == []
+            assert client.post(url, headers=headers, json={"reaction": "❤️"}).status_code == 422
         run(register_late())
         run(restarted.check_ny_and_send_wishes(start + runs.WINDOW))
         assert run(runs.progress()) == (3, 2, 1)
@@ -288,3 +292,109 @@ def test_local_rehearsal_follows_profile_until_delivery(isolated):
         move("UTC-5")
         run(mailer.check_ny_and_send_wishes(start + timedelta(minutes=90)))
     bot.send_photo.assert_awaited_once()
+
+
+def test_mini_app_admin_controls(isolated, monkeypatch):
+    client = TestClient(api.app)
+    admin = {"Authorization": "tma " + init_data(11)}
+    moderator = {"Authorization": "tma " + init_data(1)}
+    url = "/api/rehearsal"
+    assert client.get(url).status_code == 401
+    client.put("/api/me", headers=admin, json={"timezone": "UTC+3"})
+    client.put("/api/me", headers=moderator, json={"timezone": "UTC+14"})
+    assert client.get("/api/me", headers=admin).json()["manage_rehearsal"]
+    me = client.get("/api/me", headers=moderator).json()
+    assert not me["manage_rehearsal"] and not me["rehearsal"]
+    for method in ["GET", "POST", "DELETE"]:
+        assert (
+            client.request(method, url, headers=moderator, json={"mode": "now"}).status_code == 404
+        )
+    assert client.get(url, headers=admin).json()["state"] == "idle"
+    with patch("api.rehearsal.datetime") as clock:
+        clock.now.return_value = NOW
+        body = {"mode": "scheduled", "local_time": "2026-12-12T19:30", "timezone": "local"}
+        for invalid in [
+            dict(body, timezone="UTC+99"),
+            dict(body, local_time="2026-12-12T18:00"),
+            dict(body, local_time="2026-12-12T19:30Z"),
+            {"mode": "now", "recipients": "all"},
+        ]:
+            assert client.post(url, headers=admin, json=invalid).status_code == 422
+        past = client.post(url, headers=admin, json=dict(body, local_time="2026-12-12T18:00"))
+        assert past.json()["detail"] == "past:UTC+3"
+        plan = client.post(url, headers=admin, json=body).json()
+        assert plan["state"] == "scheduled" and plan["participants"] == 1
+        assert plan["next_zone"] == "UTC+3"
+        assert "19:30" in run(report("", NOW))
+        assert client.get("/api/me", headers=moderator).json()["new_year_at"] is None
+        assert client.post(url, headers=admin, json=body).status_code == 409
+        assert client.delete(url, headers=admin).json()["state"] == "idle"
+        assert (
+            client.post(url, headers=admin, json=dict(body, timezone="UTC+0")).json()["timezone"]
+            == "UTC+0"
+        )
+        assert "отменён" in run(report("cancel", NOW))
+        assert client.post(url, headers=admin, json={"mode": "now"}).json()["state"] == "running"
+        assert client.delete(url, headers=admin).status_code == 409
+    monkeypatch.setattr(rehearsal, "NAME", "")
+    assert client.get(url, headers=admin).status_code == 404
+    assert not client.get("/api/me", headers=admin).json()["manage_rehearsal"]
+
+
+@pytest.mark.parametrize("local", [False, True])
+def test_admin_only_mail_and_old_boxes(isolated, monkeypatch, local):
+    admin = User(
+        telegram_id=11, timezone="UTC+3", notify="telegram,push,email", email="admin@example.com"
+    )
+    other = User(telegram_id=1, timezone="UTC+3", email="other@example.com")
+    unlinked = User(timezone="UTC+14", email="unlinked@example.com")
+
+    async def seed():
+        async with db.new_db_session() as session:
+            session.add_all([admin, other, unlinked])
+            await session.flush()
+            session.add(
+                Wish(
+                    author_id=other.id,
+                    timestamp=NOW,
+                    text="Письмо участника",
+                    valid_status=ValidStatus.APPROVED,
+                )
+            )
+            await session.commit()
+
+    run(seed())
+    assert run(runs.participant_zones()) == ["UTC+3"]
+    plan = runs.parse_start("12.12.2026 19:30" if local else "now", NOW)
+    assert run(runs.schedule(plan))
+    bot = AsyncMock()
+    with (
+        patch("services.push.send", new_callable=AsyncMock) as push,
+        patch("services.email.send", new_callable=AsyncMock) as email,
+    ):
+        run(
+            MailerService(bot, delivery_service).check_ny_and_send_wishes(
+                NOW + timedelta(minutes=31)
+            )
+        )
+        bot.send_photo.assert_awaited_once()
+        assert bot.send_photo.await_args.kwargs["chat_id"] == 11
+        push.assert_awaited_once()
+        assert push.await_args and push.await_args.args[0] == admin.id
+        email.assert_awaited_once()
+        assert email.await_args and email.await_args.args[0] == admin.email
+    assert run(runs.progress()) == (1, 1, 0)
+    assert not run(delivery_service.mark_notified(other.id, plan.year))
+    assert not run(delivery_service.mark_notified(unlinked.id, plan.year))
+    client = TestClient(api.app)
+    for uid in (1, 11):
+        headers = {"Authorization": "tma " + init_data(uid)}
+        if uid == 11:
+            assert (
+                client.post("/api/gift/open", headers=headers).json()["delivery"]["letters"] == []
+            )
+            monkeypatch.setattr(rehearsal, "ADMINS", frozenset())
+        assert client.get("/api/gift", headers=headers).json() == {"status": "closed"}
+        assert client.post("/api/gift/open", headers=headers).status_code == 409
+        assert client.get("/api/inbox", headers=headers).json() == []
+        assert run(delivery_service.open(uid)) is None

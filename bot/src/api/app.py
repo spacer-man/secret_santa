@@ -46,6 +46,7 @@ from services.wish import WishMediaData, WishService
 
 from . import accounts as accounts_api
 from . import auth
+from . import rehearsal as rehearsal_api
 from .deps import BOT_TOKEN, CurrentPrincipal, RegisteredUser
 from .media import (
     check_media_token,
@@ -99,6 +100,7 @@ app = FastAPI(
 
 # ====== Auth: see api/accounts.py ====== #
 app.include_router(accounts_api.router)
+app.include_router(rehearsal_api.router)
 
 
 # ====== Public ====== #
@@ -133,7 +135,6 @@ async def csp_report(request: Request) -> None:
 async def config() -> dict:
     return {
         "bot_username": state.get("bot_username"),
-        "rehearsal": bool(rehearsal.NAME),
         "reactions": REACTIONS,
         "timezones": timezones.ALL_TIMEZONES,
         "ball_colors": BALL_COLORS,
@@ -160,8 +161,9 @@ def new_year_moment(tz: str, now: datetime | None = None) -> datetime:
     return datetime(year, 1, 1, tzinfo=UTC) - offset
 
 
-async def gift_schedule(tz: str) -> dict:
-    if not timezones.is_valid(tz):
+async def gift_schedule(user: User) -> dict:
+    tz = user.timezone
+    if not timezones.is_valid(tz) or (rehearsal.NAME and not rehearsal.allowed(user.telegram_id)):
         return {"new_year_at": None}
     if not rehearsal.NAME:
         return {"new_year_at": new_year_moment(tz)}
@@ -199,7 +201,9 @@ async def me_payload(principal: auth.Principal, user: User | None) -> dict:
         "registered": True,
         "first_name": principal.first_name or user.name,
         "timezone": user.timezone,
-        **await gift_schedule(user.timezone),
+        **await gift_schedule(user),
+        "rehearsal": rehearsal.allowed(user.telegram_id),
+        "manage_rehearsal": rehearsal_api.can_manage(principal),
         "invite_link": invite_link(user.id),
         # Friends who count (wrote an approved wish) and those who came but haven't yet
         "invited": friends,
@@ -482,9 +486,11 @@ async def delivery_out(delivery: DeliveryDTO) -> dict:
 @app.get("/api/gift")
 async def gift(user: RegisteredUser) -> dict:
     """Current gift: ``waiting`` (New Year hasn't come), ``ready`` or ``opened``"""
+    if rehearsal.NAME and not rehearsal.allowed(user.telegram_id):
+        return {"status": "closed"}
     delivery = await delivery_service.current(user.id)
     if not delivery:
-        schedule = await gift_schedule(user.timezone)
+        schedule = await gift_schedule(user)
         target = schedule["new_year_at"]
         if rehearsal.NAME and target and datetime.now(UTC) >= target + runs.WINDOW:
             return {"status": "closed"}

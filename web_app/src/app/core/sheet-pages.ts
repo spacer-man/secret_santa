@@ -1,6 +1,6 @@
 import { Injectable, signal } from '@angular/core';
 
-export type SheetPageKind = 'settings' | 'rules' | 'timezone';
+export type SheetPageKind = 'settings' | 'rules' | 'timezone' | 'rehearsal';
 
 /**
  * Coordinates fullscreen top-unrolling overlay pages (settings, rules, timezone change)

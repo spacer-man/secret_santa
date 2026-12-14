@@ -11,6 +11,11 @@ ADMINS = frozenset(
 )
 
 
+def allowed(telegram_id: int | None) -> bool:
+    """Moderation or debug privileges alone never grant rehearsal access."""
+    return bool(NAME) and telegram_id in ADMINS
+
+
 def database_url(base: str, name: str) -> str:
     if not name:
         return base

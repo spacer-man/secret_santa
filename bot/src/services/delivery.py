@@ -30,6 +30,14 @@ MAX_REPLY_LENGTH = 1024
 MAX_LETTERS = 5
 
 
+def participant_filter():
+    """Only live accounts. On an isolated rehearsal server, only Telegram admins."""
+    alive = col(User.deleted_at).is_(None)
+    if rehearsal.NAME:
+        return alive & col(User.telegram_id).in_(rehearsal.ADMINS)
+    return alive
+
+
 class DeliveryError(Exception):
     pass
 
@@ -109,9 +117,7 @@ class DeliveryService:
             raise ValueError("A timezone is required outside rehearsals")
         async with new_db_session() as session:
             delivered = select(Delivery.recipient_id).where(Delivery.year == year)
-            stmt = select(User).where(
-                col(User.deleted_at).is_(None), col(User.id).not_in(delivered)
-            )
+            stmt = select(User).where(participant_filter(), col(User.id).not_in(delivered))
             if tz is not None:
                 stmt = stmt.where(User.timezone == tz)
             users = (await session.scalars(stmt)).all()
@@ -129,6 +135,10 @@ class DeliveryService:
     async def mark_notified(self, user_id: UUID, year: int) -> bool:
         """The unique recipient/year constraint decides which worker sends the gift."""
         async with new_db_session() as session:
+            if rehearsal.NAME and not await session.scalar(
+                select(User.id).where(User.id == user_id, participant_filter())
+            ):
+                return False
             session.add(Delivery(recipient_id=user_id, year=year, notified_at=utc_now()))
             try:
                 await session.commit()
@@ -146,9 +156,8 @@ class DeliveryService:
     # ====== Recipient side ====== #
     async def _user(self, session, who: int | UUID) -> User | None:
         """``who``: Telegram id (the bot) or account id (the app)"""
-        if isinstance(who, UUID):
-            return await session.get(User, who)
-        return await session.scalar(select(User).where(User.telegram_id == who))
+        key = User.id == who if isinstance(who, UUID) else User.telegram_id == who
+        return await session.scalar(select(User).where(key, participant_filter()))
 
     async def current(self, who: int | UUID) -> DeliveryDTO | None:
         """
@@ -166,8 +175,6 @@ class DeliveryService:
             return await self._to_dto(session, delivery, user.language)
 
     async def _current_delivery(self, session, user: User) -> Delivery | None:
-        if user.deleted_at:
-            return None
         if rehearsal.NAME:
             # One run in this database. Only the mailer creates boxes, even on January 1.
             return await session.scalar(select(Delivery).where(Delivery.recipient_id == user.id))
@@ -232,7 +239,7 @@ class DeliveryService:
                 select(Wish.id, Wish.author_id, Wish.recipients_count)
                 .join(User, col(User.id) == Wish.author_id)
                 # Authors who deleted their account: their wishes wait (and go with it)
-                .where(col(User.deleted_at).is_(None))
+                .where(participant_filter())
                 .where(Wish.valid_status == ValidStatus.APPROVED)
                 .where(col(Wish.timestamp) >= season_start(delivery.year))
             )
@@ -248,7 +255,7 @@ class DeliveryService:
         )
         waiting = await session.scalar(
             select(func.count(col(User.id)))
-            .where(col(User.deleted_at).is_(None))
+            .where(participant_filter())
             .where(col(User.id).not_in(opened))
         )
         waiting = max(waiting or 0, 1)
@@ -345,7 +352,7 @@ class DeliveryService:
                     await session.execute(
                         select(User.id, User.telegram_id)
                         .join(Wish, col(Wish.author_id) == User.id)
-                        .where(Wish.id == letter.wish_id)
+                        .where(Wish.id == letter.wish_id, participant_filter())
                     )
                 ).first()
             if author and is_new_reaction:
@@ -462,7 +469,8 @@ class DeliveryService:
 
     async def invited_count(self, who: int | UUID) -> int:
         async with new_db_session() as session:
-            user = await self._user(session, who)
+            key = User.id == who if isinstance(who, UUID) else User.telegram_id == who
+            user = await session.scalar(select(User).where(key))
             if not user:
                 return 0
             return await shop.friends_count(session, user.id)

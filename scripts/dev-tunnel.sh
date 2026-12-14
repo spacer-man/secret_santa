@@ -31,7 +31,7 @@ set +a
 if [ -n "${REHEARSAL:-}" ]; then
   [[ "$REHEARSAL" =~ ^[a-z0-9_]{1,24}$ ]] || die "REHEARSAL — от 1 до 24 символов a–z, 0–9 или _"
   [ -n "${ADMIN_TG_IDS:-}" ] || die "Для репетиции укажите ADMIN_TG_IDS в $ENV_FILE"
-  say "Репетиция $REHEARSAL · отдельная база · в личном чате бота отправьте /rehearse"
+  say "Репетиция $REHEARSAL · отдельная база · Mini App → 🐞 → Репетиция или /rehearse в боте"
 fi
 
 export WEB_PORT="${WEB_PORT:-4200}" API_PORT="${API_PORT:-8000}" WEBHOOK_PORT="${WEBHOOK_PORT:-8080}"

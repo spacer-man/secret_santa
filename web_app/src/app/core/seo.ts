@@ -22,6 +22,7 @@ const SHEET_TO_KEY: Record<SheetPageKind, { key: SeoKey; path: string }> = {
   settings: { key: 'settings', path: '/settings' },
   rules: { key: 'rules', path: '/rules' },
   timezone: { key: 'register', path: '/register' },
+  rehearsal: { key: 'settings', path: '/settings' },
 };
 
 /** Keeps `<title>`, description, Open Graph, Twitter, robots, and canonical meta tags in sync. */

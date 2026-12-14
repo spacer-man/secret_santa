@@ -109,7 +109,7 @@ export class HomePage {
   private readonly tg = inject(Telegram);
   private readonly router = inject(Router);
 
-  protected readonly rehearsal = computed(() => this.store.config()?.rehearsal);
+  protected readonly rehearsal = computed(() => this.store.me()?.rehearsal);
   protected readonly target = computed(() => {
     if (!this.rehearsal()) {
       return newYearMoment(this.store.me()?.timezone ?? 'UTC+0', this.store.now());

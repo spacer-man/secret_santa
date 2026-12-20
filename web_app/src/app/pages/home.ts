@@ -5,7 +5,7 @@ import { I18n } from '../core/i18n';
 import { SheetPages } from '../core/sheet-pages';
 import { Store } from '../core/store';
 import { Telegram } from '../core/telegram';
-import { newYearMoment } from '../core/time';
+import { localTime, newYearMoment } from '../core/time';
 import { Countdown } from '../components/countdown';
 import { GiftBox } from '../components/gift-box';
 import { Wave } from '../components/wave';
@@ -17,6 +17,9 @@ import { confetti } from '../components/fx/confetti';
   imports: [Countdown, GiftBox, Wave, RouterLink, TreePanel],
   template: `
     @let gift = store.gift();
+    @if (rehearsal()) {
+      <p class="center small">🧪 {{ i18n.t('rehearsal') }}</p>
+    }
     @if (gift?.status === 'ready') {
       <section class="card center festive">
         <h2>🎁 {{ i18n.t('giftReady') }}</h2>
@@ -28,11 +31,18 @@ import { confetti } from '../components/fx/confetti';
     <tree-panel />
 
     <section class="card center festive">
+      @if (target(); as moment) {
+        <countdown [target]="moment" />
+      }
       @if (gift?.status === 'opened') {
-        <countdown [target]="target()" />
         <a class="btn btn-primary" routerLink="/inbox">🎁 {{ i18n.t('giftShow') }}</a>
+      } @else if (rehearsal()) {
+        @if (gift?.status === 'closed') {
+          <p class="muted small">{{ i18n.t('rehearsalClosed') }}</p>
+        } @else if (gift?.status === 'waiting') {
+          <p class="muted small">{{ rehearsalHint() }}</p>
+        }
       } @else {
-        <countdown [target]="target()" />
         <p class="muted small">{{ i18n.t('giftWaiting') }}</p>
       }
       <a class="btn btn-primary wide" routerLink="/new">✍️ {{ i18n.t('writeWish') }}</a>
@@ -77,7 +87,9 @@ import { confetti } from '../components/fx/confetti';
       </section>
     }
 
-    <wave />
+    @if (!rehearsal()) {
+      <wave />
+    }
 
     <section class="card row between">
       <span
@@ -97,24 +109,58 @@ export class HomePage {
   private readonly tg = inject(Telegram);
   private readonly router = inject(Router);
 
-  protected readonly target = computed(() =>
-    newYearMoment(this.store.me()?.timezone ?? 'UTC+0', this.store.now()),
-  );
+  protected readonly rehearsal = computed(() => this.store.me()?.rehearsal);
+  protected readonly target = computed(() => {
+    if (!this.rehearsal()) {
+      return newYearMoment(this.store.me()?.timezone ?? 'UTC+0', this.store.now());
+    }
+    const gift = this.store.gift();
+    return gift?.status === 'waiting' && gift.new_year_at ? Date.parse(gift.new_year_at) : null;
+  });
+  protected readonly rehearsalHint = computed(() => {
+    const target = this.target();
+    if (!target) return this.i18n.t('rehearsalIdle');
+    if (target <= this.store.now()) return this.i18n.t('rehearsalSending');
+    const gift = this.store.gift();
+    const tz = this.store.me()?.timezone;
+    if (gift?.status === 'waiting' && gift.local_start && tz) {
+      return this.i18n.t('rehearsalLocal').replace('%s', localTime(tz, target)) + ' · ' + tz;
+    }
+    return this.i18n.t('rehearsalReady');
+  });
   protected readonly zones = computed(
     () => Object.keys(this.store.stats()?.timezones ?? {}).length,
   );
   private celebrated = false;
 
   constructor() {
+    // A rehearsal can be scheduled or cancelled while the Mini App is open.
+    effect((cleanup) => {
+      if (!this.rehearsal() || this.store.gift()?.status !== 'waiting') return;
+      let stopped = false;
+      const poll = async () => {
+        await this.store.refreshGift();
+        if (!stopped) timer = setTimeout(poll, 5000);
+      };
+      let timer = setTimeout(poll, 5000);
+      cleanup(() => {
+        stopped = true;
+        clearTimeout(timer);
+      });
+    });
+
     // Midnight: fireworks, and the gift appears without reloading
     effect(() => {
-      const midnight = this.store.gift()?.status === 'waiting' && this.target() <= this.store.now();
+      const target = this.target();
+      const midnight = this.rehearsal()
+        ? this.store.gift()?.status === 'ready'
+        : this.store.gift()?.status === 'waiting' && target && target <= this.store.now();
       if (!midnight || this.celebrated) return;
       this.celebrated = true;
       untracked(() => {
         confetti();
         // The bot needs a moment to send gifts
-        setTimeout(() => this.store.refreshGift(), 5000);
+        if (!this.rehearsal()) setTimeout(() => this.store.refreshGift(), 5000);
         this.store.refreshStats();
       });
     });

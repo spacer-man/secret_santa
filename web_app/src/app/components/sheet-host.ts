@@ -14,6 +14,7 @@ import { PageRoll, PaperRollDirective } from '../core/page-roll';
 import { SheetPageKind, SheetPages } from '../core/sheet-pages';
 import { Store } from '../core/store';
 import { HowToPage } from '../pages/how-to';
+import { RehearsalPage } from '../pages/rehearsal';
 import { SettingsPage } from '../pages/settings';
 import { TimezonePicker } from './timezone-picker';
 
@@ -26,33 +27,42 @@ type WarmKind = 'settings' | 'rules';
  */
 @Component({
   selector: 'app-sheet-host',
-  imports: [PaperRollDirective, SettingsPage, HowToPage, TimezonePicker],
+  imports: [PaperRollDirective, SettingsPage, HowToPage, TimezonePicker, RehearsalPage],
   template: `
-    @if (sheets.active() === 'timezone') {
+    @let rehearsal = sheets.active() === 'rehearsal' && store.me()?.manage_rehearsal;
+    @if (sheets.active() === 'timezone' || rehearsal) {
       <div
-        #tzBackdrop
+        #simpleBackdrop
         class="sheet-backdrop"
         tabindex="-1"
         (click)="backdropClick()"
         (keydown.escape)="close()"
       ></div>
       <div
-        #tzEl
+        #simpleEl
         class="sheet tall"
         paperRoll
-        [paperRollBackdrop]="tzBackdrop"
+        [paperRollBackdrop]="simpleBackdrop"
         [paperRollOvershoot]="0"
         paperRollSide="top"
         role="dialog"
-        [attr.aria-label]="titleFor('timezone')"
+        [attr.aria-label]="rehearsal ? i18n.t('rehearsal') : i18n.t('timezone')"
       >
-        <h1 class="page-title">🌍 {{ i18n.t('timezone') }}</h1>
-        <p class="muted">{{ i18n.t('registerText') }}</p>
-        @defer {
-          <timezone-picker
-            [buttonLabel]="i18n.dict.mascot.done"
-            (saved)="onTimezoneSaved($event)"
-          />
+        @if (rehearsal) {
+          @defer (on immediate) {
+            <rehearsal-page />
+          } @loading {
+            <p class="center">{{ i18n.t('loading') }}</p>
+          }
+        } @else {
+          <h1 class="page-title">🌍 {{ i18n.t('timezone') }}</h1>
+          <p class="muted">{{ i18n.t('registerText') }}</p>
+          @defer {
+            <timezone-picker
+              [buttonLabel]="i18n.dict.mascot.done"
+              (saved)="onTimezoneSaved($event)"
+            />
+          }
         }
       </div>
       <button
@@ -146,12 +156,12 @@ type WarmKind = 'settings' | 'rules';
 export class SheetHost {
   protected readonly i18n = inject(I18n);
   protected readonly sheets = inject(SheetPages);
-  private readonly store = inject(Store);
+  protected readonly store = inject(Store);
   private readonly pageRoll = inject(PageRoll);
   private readonly handmade = inject(Handmade);
 
-  private readonly tzEl = viewChild<ElementRef<HTMLElement>>('tzEl');
-  private readonly tzBackdrop = viewChild<ElementRef<HTMLElement>>('tzBackdrop');
+  private readonly simpleEl = viewChild<ElementRef<HTMLElement>>('simpleEl');
+  private readonly simpleBackdrop = viewChild<ElementRef<HTMLElement>>('simpleBackdrop');
   private readonly settingsEl = viewChild<ElementRef<HTMLElement>>('settingsEl');
   private readonly settingsBackdrop = viewChild<ElementRef<HTMLElement>>('settingsBackdrop');
   private readonly rulesEl = viewChild<ElementRef<HTMLElement>>('rulesEl');
@@ -282,10 +292,9 @@ export class SheetHost {
     this.dormantRelease[kind] ??= this.handmade.pause(el);
   }
 
-  protected titleFor(kind: SheetPageKind): string {
+  protected titleFor(kind: WarmKind): string {
     if (kind === 'settings') return this.i18n.t('settings');
-    if (kind === 'rules') return this.i18n.t('howToPlay');
-    return this.i18n.t('timezone');
+    return this.i18n.t('howToPlay');
   }
 
   protected backdropClick(): void {
@@ -307,14 +316,13 @@ export class SheetHost {
     if (!kind || this.sheets.closing()) return;
     this.sheets.closing.set(true);
     try {
-      const el =
-        kind === 'timezone' ? this.tzEl()?.nativeElement : this.refsFor(kind).el()?.nativeElement;
-      const backdrop =
-        kind === 'timezone'
-          ? this.tzBackdrop()?.nativeElement
-          : this.refsFor(kind).backdrop()?.nativeElement;
+      const warm = kind === 'rules' || kind === 'settings';
+      const el = warm ? this.refsFor(kind).el()?.nativeElement : this.simpleEl()?.nativeElement;
+      const backdrop = warm
+        ? this.refsFor(kind).backdrop()?.nativeElement
+        : this.simpleBackdrop()?.nativeElement;
       await this.pageRoll.closeElement(el, backdrop, 0, 'top');
-      if (el && kind !== 'timezone') el.style.visibility = 'hidden';
+      if (el && warm) el.style.visibility = 'hidden';
       this.sheets.active.set(null);
     } finally {
       this.sheets.closing.set(false);

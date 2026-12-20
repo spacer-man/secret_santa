@@ -10,6 +10,7 @@ import logging
 from typing import TYPE_CHECKING
 from uuid import UUID
 
+from configs import rehearsal
 from configs.webapp import WebAppConfig
 from db import new_db_session
 from db.models import User, ValidStatus
@@ -115,10 +116,11 @@ async def gift(
     user_id: UUID, email_to: str | None, language: str | None, notify: str | None
 ) -> None:
     """The New Year has come for the user: push and/or a letter (Telegram goes separately)"""
+    prefix = "🧪 Test · " if rehearsal.NAME else ""
     if wants(notify, "push"):
         await push.send(
             user_id,
-            text(language, "gift_title"),
+            prefix + text(language, "gift_title"),
             text(language, "gift_body"),
             url="/inbox",
             tag="gift",
@@ -126,7 +128,7 @@ async def gift(
     if email_to and wants(notify, "email"):
         await email.send(
             email_to,
-            text(language, "gift_subject"),
+            prefix + text(language, "gift_subject"),
             text(language, "gift_mail", url=app_url("inbox")),
         )
 

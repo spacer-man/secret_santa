@@ -8,9 +8,11 @@ from aiogram.exceptions import TelegramForbiddenError, TelegramRetryAfter
 from aiogram.types import FSInputFile, InlineKeyboardMarkup
 
 import timezones
+from configs import rehearsal
 from configs.labels import LabelsConfig
 from handlers import keyboards as common_keyboards
 from services import notifier
+from services import rehearsal as runs
 from services.delivery import DeliveryService, Recipient
 
 from . import messages
@@ -47,18 +49,19 @@ class MailerService:
         await self.bot.send_photo(
             chat_id=reciever,
             photo=FSInputFile(LabelsConfig().gift(color)),
-            caption=messages.NEW_WISH_ALERT,
+            caption=("🧪 Репетиция · " if rehearsal.NAME else "") + messages.NEW_WISH_ALERT,
             reply_markup=self.gift_keyboard(),
         )
 
-    async def send_gifts(self, tz: str, year: int) -> None:
+    async def send_gifts(self, tz: str | None, year: int) -> None:
         recipients = await self.delivery_service.pending_recipients(tz, year)
         if recipients:
-            log.info(f"New Year {year} in {tz}: sending {len(recipients)} gifts")
+            log.info(f"New Year {year} in {tz or rehearsal.NAME}: sending {len(recipients)} gifts")
 
         for recipient in recipients:
             # Mark first: a user must never get two gifts
-            await self.delivery_service.mark_notified(recipient.user_id, year)
+            if not await self.delivery_service.mark_notified(recipient.user_id, year):
+                continue
             await self.send_telegram(recipient)
             try:
                 await notifier.gift(
@@ -88,6 +91,18 @@ class MailerService:
 
         async with self._lock:
             now = now or datetime.now(UTC)
+            if rehearsal.NAME:
+                plan = await runs.scheduled()
+                if not plan:
+                    return
+                if plan.timezone == runs.LOCAL:
+                    for tz in await runs.participant_zones(pending_only=True):
+                        start = runs.start_time(plan, tz)
+                        if start <= now < start + runs.WINDOW:
+                            await self.send_gifts(tz=tz, year=plan.year)
+                elif runs.start_time(plan) <= now < runs.start_time(plan) + runs.WINDOW:
+                    await self.send_gifts(tz=None, year=plan.year)
+                return
             for tz in timezones.ALL_TIMEZONES:
                 if (year := timezones.new_year_year(tz, now)) is not None:
                     await self.send_gifts(tz=tz, year=year)

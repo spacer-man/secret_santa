@@ -19,6 +19,7 @@ from sqlmodel import col, select
 
 import db
 import timezones
+from configs import rehearsal
 from configs.notify import NotifyConfig
 from configs.webapp import WebAppConfig
 from db import new_db_session
@@ -28,6 +29,7 @@ from repos.media.sqlmodel import SQLModelMediaRepository
 from repos.user.sqlmodel import SQLModelUserRepository
 from repos.wish.sqlmodel import SQLModelWishRepository
 from services import accounts, creators, debug, email, google, mandarins, push, shop
+from services import rehearsal as runs
 from services.delivery import (
     REACTIONS,
     DeliveryDTO,
@@ -44,6 +46,7 @@ from services.wish import WishMediaData, WishService
 
 from . import accounts as accounts_api
 from . import auth
+from . import rehearsal as rehearsal_api
 from .deps import BOT_TOKEN, CurrentPrincipal, RegisteredUser
 from .media import (
     check_media_token,
@@ -75,7 +78,8 @@ state: dict = {}
 async def lifespan(_: FastAPI):
     await db.setup_relations()
     await shop.seed_catalog()
-    await creators.seed(current_season_year())
+    if not rehearsal.NAME:
+        await creators.seed(current_season_year())
     bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.MARKDOWN))
     state["bot"] = bot
     state["bot_username"] = (await bot.me()).username
@@ -96,6 +100,7 @@ app = FastAPI(
 
 # ====== Auth: see api/accounts.py ====== #
 app.include_router(accounts_api.router)
+app.include_router(rehearsal_api.router)
 
 
 # ====== Public ====== #
@@ -156,6 +161,18 @@ def new_year_moment(tz: str, now: datetime | None = None) -> datetime:
     return datetime(year, 1, 1, tzinfo=UTC) - offset
 
 
+async def gift_schedule(user: User) -> dict:
+    tz = user.timezone
+    if not timezones.is_valid(tz) or (rehearsal.NAME and not rehearsal.allowed(user.telegram_id)):
+        return {"new_year_at": None}
+    if not rehearsal.NAME:
+        return {"new_year_at": new_year_moment(tz)}
+    plan = await runs.scheduled()
+    if not plan:
+        return {"new_year_at": None}
+    return {"new_year_at": runs.start_time(plan, tz), "local_start": plan.timezone == runs.LOCAL}
+
+
 def invite_link(user_id: UUID) -> str | None:
     if username := state.get("bot_username"):
         return f"https://t.me/{username}?start={ref_code(user_id)}"
@@ -184,9 +201,9 @@ async def me_payload(principal: auth.Principal, user: User | None) -> dict:
         "registered": True,
         "first_name": principal.first_name or user.name,
         "timezone": user.timezone,
-        "new_year_at": new_year_moment(user.timezone)
-        if timezones.is_valid(user.timezone)
-        else None,
+        **await gift_schedule(user),
+        "rehearsal": rehearsal.allowed(user.telegram_id),
+        "manage_rehearsal": rehearsal_api.can_manage(principal),
         "invite_link": invite_link(user.id),
         # Friends who count (wrote an approved wish) and those who came but haven't yet
         "invited": friends,
@@ -461,7 +478,7 @@ async def delivery_out(delivery: DeliveryDTO) -> dict:
     return {
         "id": delivery.id,
         "year": delivery.year,
-        "opened_at": delivery.opened_at,
+        "opened_at": accounts.aware(delivery.opened_at) if delivery.opened_at else None,
         "letters": letters,
     }
 
@@ -469,9 +486,15 @@ async def delivery_out(delivery: DeliveryDTO) -> dict:
 @app.get("/api/gift")
 async def gift(user: RegisteredUser) -> dict:
     """Current gift: ``waiting`` (New Year hasn't come), ``ready`` or ``opened``"""
+    if rehearsal.NAME and not rehearsal.allowed(user.telegram_id):
+        return {"status": "closed"}
     delivery = await delivery_service.current(user.id)
     if not delivery:
-        return {"status": "waiting", "new_year_at": new_year_moment(user.timezone)}
+        schedule = await gift_schedule(user)
+        target = schedule["new_year_at"]
+        if rehearsal.NAME and target and datetime.now(UTC) >= target + runs.WINDOW:
+            return {"status": "closed"}
+        return {"status": "waiting", **schedule}
     if not delivery.opened_at:
         return {"status": "ready"}
     return {"status": "opened", "delivery": await delivery_out(delivery)}

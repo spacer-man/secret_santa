@@ -1,10 +1,12 @@
 import { Component, inject, input, output, signal } from '@angular/core';
 import { Api, TreeData } from '../../core/api';
+import { I18n } from '../../core/i18n';
+import { SheetPages } from '../../core/sheet-pages';
+import { Store } from '../../core/store';
 import { SceneMode, SceneSwitch } from '../../core/scene-switch';
 
 /**
- * Development only (the server has DEBUG_TOOLS=1): the festive level and the
- * mandarins are changed on the fly, the scene follows at once. Not translated.
+ * The rehearsal and development controls have separate server permissions.
  */
 @Component({
   selector: 'debug-panel',
@@ -12,50 +14,57 @@ import { SceneMode, SceneSwitch } from '../../core/scene-switch';
     <button class="tag debug-toggle" (click)="open.set(!open())" aria-label="Debug">🐞</button>
     @if (open()) {
       <div class="debug-card">
-        <span>Сцена (проверить лаги)</span>
-        <div class="debug-row">
-          @for (m of sceneModes; track m.key) {
-            <button
-              class="debug-btn"
-              [class.on]="scene.mode() === m.key"
-              (click)="scene.set(m.key)"
+        @if (store.me()?.manage_rehearsal) {
+          <button class="debug-btn on" (click)="showRehearsal()">
+            🎁 {{ i18n.dict.rehearsalPanel.title }}
+          </button>
+        }
+        @if (store.me()?.debug) {
+          <span>Сцена (проверить лаги)</span>
+          <div class="debug-row">
+            @for (m of sceneModes; track m.key) {
+              <button
+                class="debug-btn"
+                [class.on]="scene.mode() === m.key"
+                (click)="scene.set(m.key)"
+              >
+                {{ m.label }}
+              </button>
+            }
+          </div>
+          <label>
+            <span
+              >Уровень: <b>{{ level() ?? 'авто' }}</b></span
             >
-              {{ m.label }}
-            </button>
+            <input
+              type="range"
+              min="1"
+              max="10"
+              [value]="level() ?? tree().level"
+              (change)="setLevel(+$any($event.target).value)"
+            />
+          </label>
+          <button class="debug-btn" [disabled]="level() === null" (click)="setLevel(null)">
+            Настоящий уровень
+          </button>
+          <label>
+            <span>🍊 Мандаринки</span>
+            <input
+              #m
+              type="number"
+              min="0"
+              [value]="tree().mandarins"
+              (keydown.enter)="setMandarins(+m.value)"
+            />
+          </label>
+          <div class="debug-row">
+            <button class="debug-btn" (click)="setMandarins(+m.value)">Задать</button>
+            <button class="debug-btn" (click)="setMandarins(tree().mandarins + 500)">+500</button>
+            <button class="debug-btn" (click)="setMandarins(0)">0</button>
+          </div>
+          @if (error()) {
+            <small class="debug-error">{{ error() }}</small>
           }
-        </div>
-        <label>
-          <span
-            >Уровень: <b>{{ level() ?? 'авто' }}</b></span
-          >
-          <input
-            type="range"
-            min="1"
-            max="10"
-            [value]="level() ?? tree().level"
-            (change)="setLevel(+$any($event.target).value)"
-          />
-        </label>
-        <button class="debug-btn" [disabled]="level() === null" (click)="setLevel(null)">
-          Настоящий уровень
-        </button>
-        <label>
-          <span>🍊 Мандаринки</span>
-          <input
-            #m
-            type="number"
-            min="0"
-            [value]="tree().mandarins"
-            (keydown.enter)="setMandarins(+m.value)"
-          />
-        </label>
-        <div class="debug-row">
-          <button class="debug-btn" (click)="setMandarins(+m.value)">Задать</button>
-          <button class="debug-btn" (click)="setMandarins(tree().mandarins + 500)">+500</button>
-          <button class="debug-btn" (click)="setMandarins(0)">0</button>
-        </div>
-        @if (error()) {
-          <small class="debug-error">{{ error() }}</small>
         }
       </div>
     }
@@ -113,6 +122,9 @@ import { SceneMode, SceneSwitch } from '../../core/scene-switch';
       color: var(--ink);
       cursor: pointer;
     }
+    .debug-card > .debug-btn.on {
+      min-height: 2.75rem;
+    }
     .debug-btn.on {
       border-color: var(--stamp);
       color: var(--stamp);
@@ -125,6 +137,14 @@ import { SceneMode, SceneSwitch } from '../../core/scene-switch';
 })
 export class DebugPanel {
   private readonly api = inject(Api);
+  protected readonly i18n = inject(I18n);
+  protected readonly store = inject(Store);
+  private readonly sheets = inject(SheetPages);
+
+  protected showRehearsal(): void {
+    this.open.set(false);
+    this.sheets.open('rehearsal');
+  }
   protected readonly scene = inject(SceneSwitch);
   protected readonly sceneModes: { key: SceneMode; label: string }[] = [
     { key: '3d', label: '3D' },
